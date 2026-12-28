@@ -30,7 +30,7 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
             conn.execute("CREATE DATABASE ai_quant_paper_authority_fixture")
         with cls.connect() as conn:
             root = Path(__file__).resolve().parents[2] / "database/migrations"
-            for path in sorted(root.glob("000[1-5]_*.sql")):
+            for path in sorted(root.glob("000[1-7]_*.sql")):
                 conn.execute(path.read_text())
             for suffix, role in (
                 ("admin", "ai_quant_paper_mandate_admin"),
@@ -106,6 +106,9 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
         self.assertEqual(self.count(req), 1)
         with self.connect("paper_authorized_admitter_fixture") as conn:
             conn.execute("SET ROLE ai_quant_paper_admitter")
+            with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT paper_ledger.consume_authorization(%s,%s,%s,%s,%s,%s,%s,%s)",
+                             ("paper",req.proposal.scope.sleeve,auth,req.order_id,_admit(req).intent_digest,1,epoch,D("41")))
             with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 conn.execute("SELECT paper_ledger.reserve('paper',%s,%s,%s,1)",
                              (req.proposal.scope.sleeve, str(uuid4()), "a"*64))
