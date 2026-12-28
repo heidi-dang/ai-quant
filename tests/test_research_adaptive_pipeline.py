@@ -18,7 +18,7 @@ from ai_quant.research_model_lifecycle import (
     LifecycleEvidence, current_rights_sha256, holdout_ledger_sha256,
 )
 from ai_quant.research_outcomes import OutcomeKind, OutcomeScope, OutcomePlan
-from ai_quant.source_policy import VerificationStatus
+from ai_quant.source_policy import VerificationStatus, RightsRequest, RightsRecord, DataPurpose
 from ai_quant.research_knowledge import revoke_source, DispositionReason
 from tests import test_research_challenger_fixture as trainer
 from tests import test_research_independent_validation as iv
@@ -28,28 +28,28 @@ from tests import test_research_outcomes as outcomes
 from tests import test_research_validation as rv
 
 
-def material():
+def material(*,manifest_schema=2,manifest_created_at=None):
     # Fixture clock shifts only input generation, not evaluators.
     dataset=trainer.material()
     experiment=rv.plan(dataset)
     split=rv.qualify(dataset,experiment)
     p=trainer.policy(scope=iv.models.SCOPE)
     view=trainer.prepare(dataset,p)
-    fit=trainer.fit(view,p)
+    fit=trainer.fit(view,p,fitted_at=split.evaluated_at+timedelta(microseconds=1))
     original=iv.models.material
     def model():
         m=original(artifact=fit.challenger_artifact)
         # Source provenance is actual training code bytes, matching fit receipt.
         from ai_quant import research_challenger_fixture
         code=Path(research_challenger_fixture.__file__).read_bytes()
-        manifest=replace(m["manifest"],code_sha256=sha256(code).hexdigest())
+        created=manifest_created_at if manifest_created_at is not None else (
+            fit.fitted_at+timedelta(microseconds=1) if manifest_schema==2 else m["manifest"].created_at)
+        manifest=replace(m["manifest"],schema_version=manifest_schema,created_at=created,
+                         code_sha256=sha256(code).hexdigest())
         return m|dict(manifest=manifest,code=code,expected_manifest_sha256=manifest.sha256)
     with patch.object(iv.models.fixture,"fixture",return_value=dataset),patch.object(iv.models,"material",side_effect=model):
         # Shift the synthetic registration/validation timestamps so fit precedes independent plan.
         v,_=iv.material()
-    # model fixture registration is 42m+1s, fit original at 43m; align actual fitting
-    # to after split evaluation and before immutable model registration.
-    fit=trainer.fit(view,p,fitted_at=split.evaluated_at+timedelta(microseconds=1))
     proof=LifecycleEvidence(v["plan"],v["trials"],v["reproduced_trials"],v["validator_receipt"],
         v["reviewer_receipt"],v["artifact"],v["reproduced_artifact"],v["policy"],v["validator_code"])
     # Dossier source fixture dates shifted to precede frozen experiment registration.
@@ -59,22 +59,34 @@ def material():
             dossier,"source",side_effect=lambda **kw: __import__("tests.test_research_knowledge",fromlist=["source"]).source(
                 reviewed_at=start,expires_at=start+timedelta(days=10),**kw)):
         knowledge,claim,source_rights,submission=dossier.fixture()
-    rights=v["current_rights"]+source_rights
+    model_right=v["current_rights"][0]
+    outcome_scope=replace(model_right.scope,source_id="fixture-independent-outcome")
+    outcome_source=RightsRequest(outcome_scope,DataPurpose.INTERNAL_RESEARCH,"fixture-outcome-v1",
+        "fixture-outcome-rights",sha256(b"distinct synthetic outcome rights").hexdigest())
+    outcome_right=RightsRecord(1,outcome_scope,outcome_source.purpose,VerificationStatus.VERIFIED,
+        outcome_source.terms_revision,outcome_source.evidence_id,outcome_source.evidence_sha256,
+        model_right.verified_at,model_right.expires_at)
+    rights=v["current_rights"]+source_rights+(outcome_right,)
     v=v|dict(current_rights=rights)
     base=governance.empty(v)
     history=governance.apply(base,governance.command(base,v,proof),v,proof)
     stamp=v["now"]+timedelta(seconds=1)
     manifest=v["plan"].manifest
     scope=OutcomeScope(manifest.scope,OutcomeKind.COUNTERFACTUAL)
+    horizon=stamp+timedelta(seconds=1)
     proposal_pin,decision_pin=hypothetical_outcome_pins(claim.sha256,fit.sha256,
-        manifest.sha256,history.events[-1].sha256,"proposal-a",stamp)
-    plan=OutcomePlan(scope,"outcome-a","proposal-a",1,"synthetic",stamp,stamp+timedelta(seconds=1),
+        manifest.sha256,history.events[-1].sha256,scope=scope,outcome_source=outcome_source,
+        outcome_id="outcome-a",proposal_id="proposal-a",proposal_version=1,scenario_id="synthetic",
+        decision_at=stamp,horizon_end=horizon,feature_digest=manifest.feature_schema_sha256,
+        policy_digest=proof.plan.policy_sha256)
+    plan=OutcomePlan(scope,"outcome-a","proposal-a",1,"synthetic",stamp,horizon,
                      manifest.sha256,manifest.feature_schema_sha256,proof.plan.policy_sha256,
                      proposal_pin,decision_pin)
-    obs=outcomes.observation(plan,observed=plan.horizon_end)
+    obs=replace(outcomes.observation(plan,observed=plan.horizon_end),
+                source_id=f"{outcome_scope.source_id}-1")
     inputs=AdaptiveInputs(knowledge,claim,(submission,),dossier.LEARNER,rights,
         dataset,experiment,split,p,fit.fitted_at,v["registry"],v["holdout_ledger"],proof,history,
-        plan,(obs,),IncidentState.CLEAR)
+        outcome_source,plan,(obs,),IncidentState.CLEAR)
     pins=AdaptivePins.from_inputs(inputs,fit.sha256,training_view_sha256=view.sha256,expected_commitment_sha256=view.commitment.sha256,
         training_code_sha256=fit.code_sha256)
     return inputs,pins,plan.horizon_end
@@ -291,6 +303,104 @@ class AdaptivePipelineTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             replay_adaptive_pipeline(data,pins,None,expected_pins_sha256=pins.sha256,
                 expected_receipt_sha256=result.sha256,now=now)
+
+
+    def test_rehashed_proposal_version_scenario_horizon_and_stage_evidence_alias_block(self):
+        data,pins,now=material()
+        baseline=run_adaptive_pipeline(data,pins,expected_pins_sha256=pins.sha256,now=now)
+        self.assertEqual(baseline.status,AdaptiveStatus.RESEARCH_CHAIN_REPRODUCED)
+        for changes in ({"proposal_version":2},{"scenario_id":"different"},
+                        {"horizon_end":data.outcome_plan.horizon_end+timedelta(microseconds=1)}):
+            plan=replace(data.outcome_plan,**changes)
+            obs=replace(data.outcome_observations[0],plan_digest=plan.digest,observed_at=plan.horizon_end)
+            changed=replace(data,outcome_plan=plan,outcome_observations=(obs,))
+            pin=repin(changed,pins)
+            result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=plan.horizon_end)
+            self.assertEqual(result.status,AdaptiveStatus.OUTCOME_STOP)
+        stage_pin=dict(baseline.stage_sha256)["training"]
+        obs=data.outcome_observations[0]
+        for changed_obs in (replace(obs,evidence_digest=stage_pin),
+                            replace(obs,attribution=replace(obs.attribution,gross_evidence_digest=stage_pin))):
+            changed=replace(data,outcome_observations=(changed_obs,))
+            pin=repin(changed,pins)
+            result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+            self.assertEqual(result.status,AdaptiveStatus.OUTCOME_STOP)
+
+
+    def test_pipeline_requires_completed_manifest_and_actual_precreation_fit(self):
+        for options in ({"manifest_schema":1},{"manifest_created_at":rv.at(42)}):
+            data,pins,now=material(**options)
+            result=run_adaptive_pipeline(data,pins,expected_pins_sha256=pins.sha256,now=now)
+            self.assertEqual(result.status,AdaptiveStatus.VALIDATION_STOP)
+            self.assertIn("training",dict(result.stage_sha256))
+        data,pins,now=material()
+        manifest=data.validation.plan.manifest
+        self.assertEqual(manifest.schema_version,2)
+        self.assertLessEqual(data.split.evaluated_at,data.fitted_at)
+        self.assertLess(data.fitted_at,manifest.created_at)
+        self.assertLess(manifest.created_at,data.model_registry.entries[0].registered_at)
+
+    def test_independent_outcome_source_rights_and_scope_required(self):
+        data,pins,now=material()
+        source=data.outcome_source
+        record=next(r for r in data.current_rights if r.scope==source.scope)
+        # Research model and outcome source cannot share the same source identity.
+        model_source=data.model_registry.entries[0].rights_requests[0]
+        wrong_event=replace(data.outcome_observations[0],source_id="fixture-other-source-1")
+        for changed in (
+            replace(data,outcome_source=model_source),
+            replace(data,outcome_observations=(wrong_event,)),
+            replace(data,current_rights=tuple(r for r in data.current_rights if r!=record)),
+            replace(data,current_rights=tuple(replace(r,status=VerificationStatus.REVOKED)
+                if r==record else r for r in data.current_rights)),
+            replace(data,current_rights=tuple(replace(r,verified_at=now)
+                if r==record else r for r in data.current_rights)),
+            replace(data,outcome_source=replace(source,scope=replace(source.scope,venue_entity="fixture-unrelated"))),
+        ):
+            pin=repin(changed,pins)
+            result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+            self.assertEqual(result.status,AdaptiveStatus.OUTCOME_STOP)
+        self.assertEqual(run_adaptive_pipeline(data,pins,expected_pins_sha256=pins.sha256,now=now).status,
+                         AdaptiveStatus.RESEARCH_CHAIN_REPRODUCED)
+
+    def test_all_prior_stage_and_raw_lineage_hashes_excluded_from_outcome_receipts(self):
+        data,pins,now=material()
+        baseline=run_adaptive_pipeline(data,pins,expected_pins_sha256=pins.sha256,now=now)
+        earlier=tuple(value for name,value in baseline.stage_sha256 if name!="hypothetical-outcome")+(
+            pins.training_commitment_sha256,pins.training_code_sha256,data.validation.plan.manifest.sha256,
+            data.knowledge.entries[0].source.content_sha256,data.dataset.observations[0].label.source_sha256,
+            data.validation.trials.holdout_trial.evidence_sha256,data.history.events[-1].validation_sha256,
+        )
+        original=data.outcome_observations[0]
+        for digest in earlier:
+            for obs in (replace(original,evidence_digest=digest),
+                        replace(original,attribution=replace(original.attribution,net_evidence_digest=digest))):
+                changed=replace(data,outcome_observations=(obs,))
+                pin=repin(changed,pins)
+                self.assertEqual(run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,
+                    now=now).status,AdaptiveStatus.OUTCOME_STOP)
+
+
+    def test_hypothetical_pin_requires_exact_declared_context(self):
+        data,pins,now=material()
+        plan=data.outcome_plan
+        args=dict(scope=plan.scope,outcome_source=data.outcome_source,outcome_id=plan.outcome_id,
+            proposal_id=plan.proposal_id,proposal_version=plan.proposal_version,scenario_id=plan.scenario_id,
+            decision_at=plan.decision_at,horizon_end=plan.horizon_end,feature_digest=plan.feature_digest,
+            policy_digest=plan.policy_digest)
+        def bind(**changes):
+            return hypothetical_outcome_pins(data.dossier.sha256,pins.training_receipt_sha256,
+                data.validation.plan.manifest.sha256,data.history.events[-1].sha256,**(args|changes))
+        self.assertEqual(bind(),(plan.proposal_digest,plan.decision_digest))
+        for changes in ({"outcome_source":None},{"proposal_version":True},
+                        {"horizon_end":plan.decision_at},{"scope":outcomes.PAPER}):
+            with self.assertRaises((TypeError,ValueError)):
+                bind(**changes)
+        for changes in ({"outcome_id":"other-outcome"},{"proposal_version":2},{"scenario_id":"other"},
+                        {"horizon_end":plan.horizon_end+timedelta(seconds=1)},
+                        {"outcome_source":replace(data.outcome_source,scope=replace(
+                             data.outcome_source.scope,source_id="fixture-different-outcome"))}):
+            self.assertNotEqual(bind(**changes),(plan.proposal_digest,plan.decision_digest))
 
 
 

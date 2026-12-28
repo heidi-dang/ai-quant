@@ -95,6 +95,23 @@ class ResearchModelRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(values["manifest"],artifact_size=16*1024*1024+1)
 
+    def test_completed_artifact_schema2_has_distinct_digest_and_post_split_chronology(self):
+        legacy=material()
+        original=legacy["manifest"]
+        stamp=legacy["split"].evaluated_at
+        v2=replace(original,schema_version=2,created_at=stamp)
+        self.assertNotEqual(v2.sha256,replace(v2,schema_version=1).sha256)
+        self.assertEqual(register(**(legacy|dict(manifest=v2,expected_manifest_sha256=v2.sha256))).entries[0].manifest,v2)
+        for created in (stamp-timedelta(microseconds=1),legacy["now"]+timedelta(microseconds=1)):
+            wrong=replace(v2,created_at=created)
+            with self.assertRaises(ModelRegistryError):
+                register(**(legacy|dict(manifest=wrong,expected_manifest_sha256=wrong.sha256)))
+        created=replace(v2,created_at=legacy["now"])
+        self.assertEqual(register(**(legacy|dict(manifest=created,expected_manifest_sha256=created.sha256))).entries[0].manifest,created)
+        with self.assertRaises(ModelRegistryError):
+            legacy_at_completion=replace(v2,schema_version=1)
+            register(**(legacy|dict(manifest=legacy_at_completion,expected_manifest_sha256=legacy_at_completion.sha256)))
+
     def test_training_relation_and_registration_chronology_are_bound(self):
         values=material()
         for ids in (values["split"].holdout_ids,values["split"].train_ids+values["split"].holdout_ids,
@@ -230,7 +247,7 @@ class RegistryBoundaryTests(unittest.TestCase):
         for changes in ({"model_id":""},{"model_id":123},{"model_id":"x"*65},
                         {"dataset_sha256":"A"*64},{"artifact_sha256":"short"},
                         {"version":True},{"version":0},{"version":2**63},
-                        {"schema_version":True},{"schema_version":2},
+                        {"schema_version":True},{"schema_version":3},
                         {"predecessor_sha256":"a"*64},{"version":2,"predecessor_sha256":None}):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 replace(manifest,**changes)

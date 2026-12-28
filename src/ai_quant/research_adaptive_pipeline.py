@@ -16,7 +16,8 @@ from ai_quant.contracts import canonical_hash
 from ai_quant.domain import utc_time
 from ai_quant.research_knowledge import KnowledgeRegistry
 from ai_quant.research_dossier import PractitionerDossier, ExerciseSubmission, assess_dossier
-from ai_quant.source_policy import RightsRecord
+from ai_quant.source_policy import (RightsRecord, RightsRequest, DataPurpose, MarketProduct,
+                                    SourceOrigin, evaluate_source_rights)
 from ai_quant.research_validation import SyntheticDataset, ExperimentPlan, SplitReceipt
 from ai_quant.research_challenger_fixture import (
     ChallengerPolicy, ChallengerStatus, prepare_training_view, fit_challenger,
@@ -28,7 +29,7 @@ from ai_quant.research_model_lifecycle import (
     current_rights_sha256, holdout_ledger_sha256,
 )
 from ai_quant.research_outcomes import (
-    OutcomeKind, OutcomePlan, OutcomeObservation, PinnedPlan, PinnedObservation, replay_outcomes,
+    OutcomeKind, OutcomeScope, OutcomePlan, OutcomeObservation, PinnedPlan, PinnedObservation, replay_outcomes,
 )
 
 _SHA=re.compile(r"[a-f0-9]{64}")
@@ -79,6 +80,7 @@ class AdaptiveInputs:
     holdout_ledger: HoldoutLedger
     validation: LifecycleEvidence
     history: LifecycleHistory
+    outcome_source: RightsRequest
     outcome_plan: OutcomePlan
     outcome_observations: tuple[OutcomeObservation,...]
     incident: IncidentState
@@ -89,7 +91,7 @@ class AdaptiveInputs:
                          (self.split,SplitReceipt),(self.training_policy,ChallengerPolicy),
                          (self.model_registry,ModelRegistry),(self.holdout_ledger,HoldoutLedger),
                          (self.validation,LifecycleEvidence),(self.history,LifecycleHistory),
-                         (self.outcome_plan,OutcomePlan),(self.incident,IncidentState)):
+                         (self.outcome_source,RightsRequest),(self.outcome_plan,OutcomePlan),(self.incident,IncidentState)):
             if type(val) is not kind:
                 raise TypeError("Explicit immutable pipeline preimages required")
         for values,kind in ((self.submissions,ExerciseSubmission),(self.outcome_observations,OutcomeObservation)):
@@ -118,6 +120,7 @@ class AdaptivePins:
     holdout_ledger_sha256: str
     validation_sha256: str
     history_sha256: str
+    outcome_source_sha256: str
     outcome_plan_sha256: str
     outcome_observations_sha256: str
     run_context_sha256: str
@@ -142,7 +145,7 @@ class AdaptivePins:
             inputs.split.provenance_sha256,inputs.training_policy.sha256,training_view_sha256,
             expected_commitment_sha256,training_code_sha256,training_receipt_sha256,inputs.model_registry.sha256,
             holdout_ledger_sha256(inputs.holdout_ledger),inputs.validation.sha256,inputs.history.sha256,
-            inputs.outcome_plan.digest,canonical_hash({"kind":"adaptive-outcomes-v1",
+            _source_pin(inputs.outcome_source),inputs.outcome_plan.digest,canonical_hash({"kind":"adaptive-outcomes-v1",
                 "observations":[o.digest for o in inputs.outcome_observations]}),
             canonical_hash({"kind":"adaptive-run-context-v1","incident":inputs.incident.value,
                             "fitted_at":inputs.fitted_at}))
@@ -153,18 +156,78 @@ class AdaptivePins:
                                "pins":{f.name:getattr(self,f.name) for f in fields(self)}})
 
 
+def _source_pin(request):
+    if type(request) is not RightsRequest:
+        raise TypeError("Explicit independent synthetic outcome source required")
+    return canonical_hash({"kind":"adaptive-counterfactual-source-v1","scope":request.scope.to_dict(),
+        "schema_version":request.schema_version,"purpose":request.purpose.value,
+        "terms_revision":request.terms_revision,"evidence_id":request.evidence_id,
+        "evidence_sha256":request.evidence_sha256})
+
+
 def hypothetical_outcome_pins(dossier_sha256,training_sha256,manifest_sha256,review_event_sha256,
-                              proposal_id,decision_at):
-    """Causal pins for an explicitly hypothetical research outcome, not an order."""
-    for pin in (dossier_sha256,training_sha256,manifest_sha256,review_event_sha256):
+                              *,scope,outcome_source,outcome_id,proposal_id,proposal_version,
+                              scenario_id,decision_at,horizon_end,feature_digest,policy_digest):
+    """Bind the full declared hypothetical proposal and independent source."""
+    for pin in (dossier_sha256,training_sha256,manifest_sha256,review_event_sha256,feature_digest,policy_digest):
         _digest(pin)
-    _identity(proposal_id)
-    stamp=utc_time(decision_at)
-    proposal=canonical_hash({"kind":"synthetic-adaptive-hypothesis-v1","dossier":dossier_sha256,
-        "training":training_sha256,"manifest":manifest_sha256,"proposal_id":proposal_id})
-    decision=canonical_hash({"kind":"synthetic-adaptive-counterfactual-context-v1",
+    for identity in (outcome_id,proposal_id,scenario_id):
+        _identity(identity)
+    if type(scope) is not OutcomeScope or scope.kind is not OutcomeKind.COUNTERFACTUAL:
+        raise ValueError("Explicit historical counterfactual scope required")
+    if type(proposal_version) is not int or not 1<=proposal_version<=2**63-1:
+        raise ValueError("Explicit positive proposal version required")
+    stamp,horizon=utc_time(decision_at),utc_time(horizon_end)
+    if horizon<=stamp:
+        raise ValueError("Explicit future outcome horizon required")
+    proposal=canonical_hash({"kind":"synthetic-adaptive-hypothesis-v2","dossier":dossier_sha256,
+        "training":training_sha256,"manifest":manifest_sha256,"scope":scope.to_dict(),
+        "outcome_source":_source_pin(outcome_source),"outcome_id":outcome_id,
+        "proposal_id":proposal_id,"proposal_version":proposal_version,"scenario_id":scenario_id,
+        "decision_at":stamp,"horizon_end":horizon,"feature_digest":feature_digest,"policy_digest":policy_digest})
+    decision=canonical_hash({"kind":"synthetic-adaptive-counterfactual-context-v2",
                              "proposal":proposal,"review_event":review_event_sha256,"decision_at":stamp})
     return proposal,decision
+
+
+def _earlier_evidence(inputs,pins,fit,view,manifest,stages):
+    """Earlier identities cannot double as independent outcome or cost receipts."""
+    earlier={value for _,value in stages}
+    earlier.update(getattr(pins,f.name) for f in fields(pins) if not f.name.startswith("outcome_"))
+    earlier.update(value for f in fields(manifest) if type(value:=getattr(manifest,f.name)) is str
+                   and _SHA.fullmatch(value))
+    earlier.update((manifest.sha256,fit.training_sha256,fit.baseline_artifact_sha256,
+                    fit.challenger_artifact_sha256,view.sha256,view.commitment.sha256))
+    for entry in inputs.knowledge.entries:
+        item=entry.source
+        earlier.update((item.sha256,item.content_sha256,item.rights_evidence_sha256,item.review_evidence_sha256))
+    for row in inputs.dataset.observations:
+        earlier.add(row.label.source_sha256)
+        earlier.update(f.source_sha256 for f in row.features)
+    for submission in inputs.submissions:
+        earlier.update((submission.work_sha256,submission.exercise_sha256))
+    for right in inputs.current_rights:
+        earlier.update((right.sha256,right.evidence_sha256))
+    proof=inputs.validation
+    earlier.update((proof.plan.sha256,proof.validator_receipt.sha256,proof.reviewer_receipt.sha256))
+    for trials in (proof.trials,proof.reproduced_trials):
+        earlier.add(trials.plan.sha256)
+        for scores in (trials.development_baseline,trials.holdout_baseline):
+            if scores is not None:
+                earlier.update((scores.sha256,scores.source_sha256))
+        for trial in (*trials.trials,trials.holdout_trial):
+            if trial is not None:
+                earlier.update((trial.sha256,trial.evidence_sha256))
+                if trial.scores is not None:
+                    earlier.update((trial.scores.sha256,trial.scores.source_sha256))
+        for result in (trials.selection,trials.holdout):
+            if result is not None:
+                earlier.add(result.evidence_sha256)
+    for event in inputs.history.events:
+        earlier.update((event.sha256,event.command.sha256,event.validation_sha256,
+                        event.registry_sha256,event.ledger_sha256,event.rights_sha256))
+    return earlier
+
 
 
 class AdaptiveStatus(Enum):
@@ -276,7 +339,8 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
     try:
         entry=next((e for e in inputs.model_registry.entries if e.manifest.sha256==manifest.sha256),None)
         training_ids=set() if entry is None else set(entry.training_ids)
-        if (entry is None or fit.fitted_at>entry.registered_at or entry.registered_at>inputs.validation.plan.created_at
+        if (entry is None or manifest.schema_version!=2
+                or not fit.fitted_at<=manifest.created_at<=entry.registered_at<=inputs.validation.plan.created_at
                 or fit.dataset_sha256!=manifest.dataset_sha256 or fit.experiment_sha256!=manifest.plan_sha256
                 or fit.split_sha256!=manifest.split_sha256 or fit.code_sha256!=manifest.code_sha256
                 or fit.challenger_artifact_sha256!=manifest.artifact_sha256
@@ -306,8 +370,23 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
     try:
         plan=inputs.outcome_plan
         review_event=inputs.history.events[-1]
+        source=inputs.outcome_source
+        source_scope=source.scope
+        prior_sources={e.source.source_id for e in inputs.knowledge.entries}
+        prior_sources.update(req.scope.source_id for model in inputs.model_registry.entries for req in model.rights_requests)
+        model_source=entry.rights_requests[0].scope
+        record=next((r for r in inputs.current_rights if (r.scope,r.purpose)==(source_scope,source.purpose)),None)
+        if (source_scope.origin is not SourceOrigin.SYNTHETIC or source_scope.product is not MarketProduct.SPOT
+                or source.purpose is not DataPurpose.INTERNAL_RESEARCH or source_scope.source_id in prior_sources
+                or source_scope.venue_entity!=model_source.venue_entity or source_scope.jurisdiction!=model_source.jurisdiction
+                or not evaluate_source_rights(source,record,checked_at=plan.decision_at).allowed
+                or not evaluate_source_rights(source,record,checked_at=checked).allowed):
+            return finish(AdaptiveStatus.OUTCOME_STOP)
         proposal,decision=hypothetical_outcome_pins(inputs.dossier.sha256,fit.sha256,manifest.sha256,
-                                            review_event.sha256,plan.proposal_id,plan.decision_at)
+            review_event.sha256,scope=plan.scope,outcome_source=source,outcome_id=plan.outcome_id,
+            proposal_id=plan.proposal_id,proposal_version=plan.proposal_version,scenario_id=plan.scenario_id,
+            decision_at=plan.decision_at,horizon_end=plan.horizon_end,
+            feature_digest=plan.feature_digest,policy_digest=plan.policy_digest)
         if (plan.scope.kind is not OutcomeKind.COUNTERFACTUAL or plan.scope.scope!=scope
                 or plan.model_digest!=manifest.sha256 or plan.feature_digest!=manifest.feature_schema_sha256
                 or plan.policy_digest!=inputs.validation.plan.policy_sha256
@@ -315,6 +394,15 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
                 or not review_event.recorded_at<plan.decision_at<review_event.valid_until
                 or plan.horizon_end>checked):
             return finish(AdaptiveStatus.OUTCOME_STOP)
+        earlier=_earlier_evidence(inputs,pins,fit,view,manifest,stages)
+        earlier.update((proposal,decision,plan.digest,pins.outcome_source_sha256))
+        for observation in inputs.outcome_observations:
+            receipts={observation.evidence_digest}
+            if observation.attribution is not None:
+                receipts.update(observation.attribution.evidence_digests)
+            if (observation.source_id!=f"{source_scope.source_id}-{observation.sequence}"
+                    or earlier.intersection(receipts)):
+                return finish(AdaptiveStatus.OUTCOME_STOP)
         report=replay_outcomes(plan.scope,(PinnedPlan(plan,pins.outcome_plan_sha256),),
             tuple(PinnedObservation(o,o.digest) for o in inputs.outcome_observations),now=checked)
         if (not report.hypothetical or report.labelled_count!=1 or report.pending_count

@@ -87,6 +87,17 @@ class ResearchRegistryStoreTests(unittest.TestCase):
             self.assertEqual(snapshot.entries[0].manifest.artifact_sha256,
                              sha256(values["artifact"]).hexdigest())
 
+    def test_completed_artifact_schema2_inner_manifest_round_trips_without_changing_wire_schema(self):
+        manifest=replace(self.manifest,schema_version=2,created_at=self.values["split"].evaluated_at)
+        document=json.loads(_manifest_wire(manifest))
+        self.assertEqual(document["schema_version"],1)
+        self.assertEqual(document["manifest"]["schema_version"],2)
+        with ResearchRegistryStore.create(self.root) as store:
+            self.assertTrue(self.register(store,manifest).created)
+        with ResearchRegistryStore.open(self.root) as store:
+            self.assertEqual(store.snapshot().entries[0].manifest,manifest)
+            self.assertEqual(store.snapshot().entries[0].manifest.sha256,manifest.sha256)
+
     def test_exact_registration_retry_conflict_pin_and_clock(self):
         manifest = self.manifest
         with ResearchRegistryStore.create(self.root) as store:
