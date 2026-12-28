@@ -423,3 +423,167 @@ class PaperReconciledAdmissionDriverTests(unittest.TestCase):
         with self.assertRaises(self.pg.Error):
             self.consume(req,auth,pin)
         self.assertEqual(self.counts(),(0,0,0,0))
+
+    def test_untrusted_observation_wire_schema_and_exact_arithmetic(self):
+        observation = self.observe()
+        body = json.loads(observation.state_wire)
+        malformed = [
+            (bytearray(observation.state_wire), "immutable fixture wire"),
+            (b"", "immutable fixture wire"),
+            (b"x" * (4 * 1024 * 1024 + 1), "immutable fixture wire"),
+            (b"[]", "Invalid canonical fixture wire"),
+            (b'{"x":1, "y":2}', "Invalid canonical fixture wire"),
+            (b"\xff", "Invalid canonical fixture wire"),
+        ]
+        for wire, error in malformed:
+            with self.subTest(error=error, size=len(wire)):
+                with self.assertRaisesRegex(ValueError, error):
+                    replace(observation, state_wire=wire,
+                            state_digest=hashlib.sha256(wire).hexdigest())
+        for key, value, error in [
+            ("balance", [], "balance schema"),
+            ("original_open_planned_risk_aud", 1, "fixed-point"),
+            ("original_gross_notional_aud", "1000000000000001", "aggregate outside"),
+            ("state_changed_at", 1, "canonical UTC"),
+            ("state_changed_at", body["state_changed_at"].replace("Z", "+00:00"), "canonical UTC"),
+            ("position_cost_aud", "1", "inconsistent cash"),
+        ]:
+            with self.subTest(key=key, value=value):
+                altered = canonical_json({**body, key: value})
+                with self.assertRaisesRegex(ValueError, error):
+                    replace(observation, state_wire=altered,
+                            state_digest=hashlib.sha256(altered).hexdigest())
+        for version in (False, 0, 2**63):
+            with self.subTest(version=version):
+                with self.assertRaisesRegex(ValueError, "positive bounded"):
+                    replace(observation, revision=version)
+        self.assertEqual(self.counts(), (0, 0, 0, 0))
+
+    def test_explicit_input_and_complete_pin_guards(self):
+        req, auth, observation, pin = self.prepare()
+        for expires in (pin.observed_at, pin.observed_at+timedelta(seconds=61)):
+            with self.assertRaisesRegex(ValueError, "bounded reconciliation expiration"):
+                replace(pin, expires_at=expires)
+        with self.connect("authorizer") as conn:
+            for expiry in (req.admission_at, req.proposal.expires_at+timedelta(seconds=1)):
+                with self.assertRaisesRegex(ValueError, "explicitly bounded"):
+                    authorize_fixture_candidate(conn, req, authorization_id=str(uuid4()),
+                        mandate_version=1, epoch=1, expires_at=expiry)
+        with self.connect("reconciler") as conn:
+            for expiry, unknown, amount in (
+                (observation.observed_at, False, D(0)),
+                (pin.expires_at, True, D(0)),
+                (pin.expires_at, False, D("0.01")),
+            ):
+                with self.assertRaisesRegex(ValueError, "known zero liabilities"):
+                    record_reconciliation(conn, observation, snapshot_id="invalid", version=2,
+                        expires_at=expiry, reconciliation_evidence_digest="a"*64,
+                        unknown_liabilities=unknown, outstanding_liabilities_aud=amount)
+        with self.connect("reader") as conn:
+            with self.assertRaisesRegex(TypeError, "immutable snapshot pin"):
+                verify_reconciliation(conn, None)
+            with self.assertRaisesRegex(ValueError, "differs from the complete pin"):
+                verify_reconciliation(conn, replace(pin, reconciliation_evidence_digest="b"*64))
+        with self.connect("admitter") as conn:
+            with self.assertRaisesRegex(TypeError, "immutable snapshot pin"):
+                consume_reconciled_fixture(conn, req, authorization_id=auth,
+                    mandate_version=1, epoch=1, snapshot_pin=None)
+        self.assertEqual(self.counts(), (0, 0, 0, 0))
+        self.assertTrue(self.consume(req, auth, pin).created)
+
+    def test_actual_socket_directory_permissions_and_transaction_mode(self):
+        with self.connect("reader") as conn:
+            conn.autocommit = False
+            with self.assertRaisesRegex(ValueError, "separate private Unix-socket"):
+                read_ledger_observation(conn, self.scope)
+            conn.autocommit = True
+            socket = Path(self.socket)
+            # Restrict (never widen) our own temporary directory to check exact
+            # ownership-mode admission. Already-open connection remains usable.
+            socket.chmod(0o500)
+            try:
+                with self.assertRaisesRegex(ValueError, "owner-private fixture socket directory"):
+                    read_ledger_observation(conn, self.scope)
+            finally:
+                socket.chmod(0o700)
+            self.assertTrue(read_ledger_observation(conn, self.scope).complete)
+
+    def test_future_dated_admission_grant_rolls_back(self):
+        self.activate()
+        req = self.request()
+        # Candidate can be internally valid against its own supplied time
+        # while still being ahead of the actual locked database clock.
+        future = self.now() + timedelta(seconds=5)
+        req = replace(req, admission_at=future, instrument_observed_at=future,
+            snapshot=replace(req.snapshot, observed_at=future),
+            proposal=replace(req.proposal, observed_at=future,
+                expires_at=future+timedelta(seconds=30)))
+        self.assertTrue(_admit(req).allowed)
+        before = self.observe()
+        auth = str(uuid4())
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            self.authorize(req, auth)
+        self.assertEqual(self.observe().state_wire, before.state_wire)
+        with self.connect() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM paper_ledger.authorizations WHERE sleeve_id=%s",
+                (self.scope.sleeve,)).fetchone()[0], 0)
+
+    def test_driver_completion_deadline_with_actual_database_delay(self):
+        # Model a slow final round-trip without altering clocks, SQL outcomes,
+        # fixture roles or the immutable tables. Each wrapped cursor executes
+        # an actual server-side delay before its final clock check.
+        class DelayedClock:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def cursor(self):
+                from contextlib import contextmanager
+
+                @contextmanager
+                def delayed():
+                    with self.connection.cursor() as cursor:
+                        class RoundTrip:
+                            def execute(self, query, *args):
+                                if query == "SELECT clock_timestamp()":
+                                    cursor.execute("SELECT pg_sleep(1.2)")
+                                return cursor.execute(query, *args)
+
+                            def __getattr__(self, name):
+                                return getattr(cursor, name)
+
+                        yield RoundTrip()
+                return delayed()
+
+        self.activate()
+        req = self.request()
+        auth = str(uuid4())
+        self.authorize(req, auth)
+        observation = self.observe()
+        # A newly recorded snapshot must disappear on a completion timeout.
+        with self.connect("reconciler") as conn:
+            with self.assertRaisesRegex(ValueError, "expired before driver transaction"):
+                record_reconciliation(DelayedClock(conn), observation, snapshot_id="slow-record", version=1,
+                    expires_at=observation.observed_at+timedelta(seconds=0.8),
+                    reconciliation_evidence_digest="a"*64, unknown_liabilities=False,
+                    outstanding_liabilities_aud=D(0))
+        with self.connect() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM paper_ledger.risk_snapshots WHERE sleeve_id=%s",
+                (self.scope.sleeve,)).fetchone()[0], 0)
+        _, pin = self.capture(seconds=0.8)
+        with self.connect("reader") as conn:
+            with self.assertRaisesRegex(ValueError, "no longer current"):
+                verify_reconciliation(DelayedClock(conn), pin)
+        _, current = self.capture("fresh", 2, seconds=0.8)
+        with self.connect("admitter") as conn:
+            with self.assertRaisesRegex(ValueError, "expired before driver transaction"):
+                consume_reconciled_fixture(DelayedClock(conn), req, authorization_id=auth,
+                    mandate_version=1, epoch=1, snapshot_pin=current)
+        self.assertEqual(self.counts(), (0, 0, 0, 0))
+        self.assertEqual(self.balance(), (D(1000), D(0), D(0)))
+        _, fresh = self.capture("after-timeout", 3)
+        self.assertTrue(self.consume(req, auth, fresh).created)
