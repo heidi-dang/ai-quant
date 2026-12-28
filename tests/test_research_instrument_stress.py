@@ -219,3 +219,19 @@ class InstrumentStressTests(unittest.TestCase):
         ):
             m,s = revise(meta, scenario, **changes)
             self.assertIn(reason, review(m,s).reasons)
+
+    def test_distinct_metadata_scenario_content_and_evidence_roles(self):
+        meta,scenario=material()
+        report=review(meta,scenario)
+        for pin in (meta.evidence_sha256,meta.sha256):
+            same=replace(scenario,evidence_sha256=pin)
+            with self.subTest(pin=pin,entry="review"),self.assertRaises(InstrumentStressError):
+                review(meta,same)
+            with self.subTest(pin=pin,entry="reconstruction"),self.assertRaises(InstrumentStressError):
+                replace(report,scenario=same)
+        m,s=revise(meta,scenario,evidence_sha256=scenario.evidence_sha256)
+        with self.assertRaises(InstrumentStressError):
+            review(m,s)
+        self.assertTrue(verify_instrument_stress(report,expected_receipt_sha256=report.sha256,
+            expected_metadata_sha256=meta.sha256,expected_scenario_sha256=scenario.sha256))
+        self.assertFalse(report.actionable)

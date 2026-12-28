@@ -217,7 +217,9 @@ class InstrumentStressReceipt:
         checked = utc_time(self.checked_at)
         object.__setattr__(self, "checked_at", checked)
         if (meta.scope != s.scope or meta.sha256 != s.metadata_sha256
-                or meta.evidence_sha256 == s.evidence_sha256
+                # The scenario metadata link intentionally repeats meta.sha256;
+                # the independent source and content identities must not alias.
+                or len({meta.sha256,s.sha256,meta.evidence_sha256,s.evidence_sha256}) != 4
                 or not meta.observed_at <= s.observed_at <= checked
                 or checked-meta.observed_at > timedelta(seconds=60)):
             raise InstrumentStressError("Fixture context, chronology or distinct evidence unavailable")
@@ -309,7 +311,15 @@ def verify_instrument_stress(receipt: InstrumentStressReceipt, *, expected_recei
         raise TypeError("Exact computed fixture receipt required")
     for expected in (expected_receipt_sha256, expected_metadata_sha256, expected_scenario_sha256):
         _digest(expected)
-    return all(hmac.compare_digest(actual, expected) for actual, expected in (
-        (receipt.sha256, expected_receipt_sha256),
-        (receipt.metadata.sha256, expected_metadata_sha256),
-        (receipt.scenario.sha256, expected_scenario_sha256)))
+    if not all(hmac.compare_digest(actual, expected) for actual, expected in (
+            (receipt.sha256, expected_receipt_sha256),
+            (receipt.metadata.sha256, expected_metadata_sha256),
+            (receipt.scenario.sha256, expected_scenario_sha256))):
+        return False
+    # Re-run the constructor's evidence role, chronology and arithmetic checks.
+    # A detached receipt cannot substitute a rehashed output for computation.
+    try:
+        recomputed = InstrumentStressReceipt(receipt.metadata,receipt.scenario,receipt.checked_at)
+    except (TypeError,ValueError):
+        return False
+    return receipt == recomputed and hmac.compare_digest(recomputed.sha256,expected_receipt_sha256)
