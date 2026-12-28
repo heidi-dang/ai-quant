@@ -10,6 +10,8 @@ from uuid import UUID
 
 from ai_quant.contracts import SpotInstrument
 from ai_quant.domain import Environment, FinancialSnapshot, Mandate, Scope, SpotProposal
+from ai_quant.event_wire import serialize_event_wire
+from ai_quant.paper_durable import record_fixture_event, settle_recorded_fixture
 from ai_quant.paper_event_replay import encode_event
 from ai_quant.paper_lifecycle import CancelEvent, CancelPhase, FillEvent, FinalizeEvent
 from ai_quant.paper_postgres import PaperPostgresFixtureStore
@@ -32,7 +34,7 @@ class PaperWorkflowTests(unittest.TestCase):
             admin.execute("CREATE ROLE paper_fixture LOGIN")
             admin.execute("CREATE DATABASE ai_quant_paper_fixture OWNER paper_fixture")
         with cls.connect() as conn:
-            for name in ("0001_paper_ledger.sql", "0002_paper_settlement.sql"):
+            for name in ("0001_paper_ledger.sql", "0002_paper_settlement.sql", "0003_paper_events.sql"):
                 path = Path(__file__).resolve().parents[2] / "database" / "migrations" / name
                 conn.execute(path.read_text())
 
@@ -125,3 +127,45 @@ class PaperWorkflowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 settle_fixture(store, req, ((envelope, dict(payload, price_aud="1")),))
             self.assertEqual(self.balances("denied"), (D("959"), D("41"), D("0"), 0))
+
+    def test_durable_partial_fill_recovers_and_settles_from_recorded_evidence(self):
+        req = self.fixture("durable", 1003)
+        fill = self.event(req, 1, FillEvent, "fill-1", D("1"), D("19"), D("0.5"))
+        cancel = self.event(req, 2, CancelEvent, CancelPhase.REQUESTED)
+        ack = self.event(req, 3, CancelEvent, CancelPhase.ACKNOWLEDGED)
+        final = self.event(req, 4, FinalizeEvent, D("1"), D("0.5"), D("19.5"))
+        with self.connect() as conn:
+            store = PaperPostgresFixtureStore(conn)
+            self.assertTrue(reserve_fixture(store, req).created)
+            self.assertTrue(record_fixture_event(store, req, serialize_event_wire(*fill)))
+            self.assertFalse(record_fixture_event(store, req, serialize_event_wire(*fill)))
+        # A new connection reconstitutes the exact committed prefix. It cannot
+        # release cash based on the incomplete fill record alone.
+        with self.connect() as conn:
+            store = PaperPostgresFixtureStore(conn)
+            self.assertEqual(len(store.read_events(req.proposal.scope, req.order_id)), 1)
+            with self.assertRaises(ValueError):
+                settle_recorded_fixture(store, req)
+            self.assertEqual(self.balances("durable"), (D("959"), D("41"), D("0"), 0))
+            for event in (cancel, ack, final):
+                self.assertTrue(record_fixture_event(store, req, serialize_event_wire(*event)))
+            result = settle_recorded_fixture(store, req)
+            self.assertTrue(result.created)
+            self.assertEqual(result.receipt.releasable_aud, D("21.5"))
+        with self.connect() as conn:
+            store = PaperPostgresFixtureStore(conn)
+            self.assertFalse(settle_recorded_fixture(store, req).created)
+            self.assertFalse(record_fixture_event(store, req, serialize_event_wire(*final)))
+            self.assertEqual(len(store.read_events(req.proposal.scope, req.order_id)), 4)
+        self.assertEqual(self.balances("durable"), (D("980.5"), D("0"), D("19.5"), 1))
+
+    def test_invalid_prefix_never_persists_or_releases(self):
+        req = self.fixture("invalid-prefix", 1004)
+        with self.connect() as conn:
+            store = PaperPostgresFixtureStore(conn)
+            reserve_fixture(store, req)
+            overflow = self.event(req, 1, FillEvent, "overfill", D("3"), D("19"), D("0.5"))
+            with self.assertRaises(ValueError):
+                record_fixture_event(store, req, serialize_event_wire(*overflow))
+            self.assertEqual(store.read_events(req.proposal.scope, req.order_id), ())
+            self.assertEqual(self.balances("invalid-prefix"), (D("959"), D("41"), D("0"), 0))

@@ -101,7 +101,7 @@ def settle_fixture(store: PaperPostgresFixtureStore, request: FixtureRequest,
     """
     admission = _admit(request)
     assert admission.intent is not None and admission.intent_digest is not None
-    replay = replay_order(admission.intent, evidence)
+    replay = replay_order(admission.intent, evidence, instrument=request.instrument)
     receipt = replay.settlement
     if receipt is None:
         raise ValueError("Cannot release an unconfirmed paper reservation")

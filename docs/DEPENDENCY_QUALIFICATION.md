@@ -78,3 +78,7 @@ The smallest replay uses only project-authored synthetic fixtures. CCXT's source
 | WP04 / G13 | Host capacity and configured interpreter observed; client/libpq installed and private server fixture reported | Isolated server/role/database and paper runtime identity, explicit environment config, credential absence and egress denial under adversarial tests; measure actual host performance later |
 
 Do not expand the initial dependency set merely because these candidates are available. Keep CCXT, FastAPI and all later roadmap frameworks/references out of the first offline paper runtime unless separately justified and qualified. The private server fixture provides a narrow integration route without global installation; a persistent service and the Python driver still require separate authorization and verification before the corresponding durable runtime gates can pass. Until the relevant evidence exists, G01, G02, G13 and WP01–WP04 remain unqualified; `LIVE_TRADING_ENABLED=false` and `RELEASE_QUALIFIED=false`.
+
+## Sprint 03 CI action maintenance
+
+The previous action pins are historical baseline evidence. The CI workflow now pins [checkout v5](https://github.com/actions/checkout/commit/fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09) and [setup-python v6](https://github.com/actions/setup-python/commit/ece7cb06caefa5fff74198d8649806c4678c61a1), whose exact action manifests declare Node 24. Exact candidate CI verification remains distinct from broader dependency qualification.
