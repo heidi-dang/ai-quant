@@ -25,7 +25,15 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q src tests
       - name: Run offline tests
-        run: PYTHONPATH=src python -m unittest discover -s tests -v
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests")
+          if suite.countTestCases() == 0:
+              raise SystemExit("No tests discovered")
+          if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+              raise SystemExit(1)
+          PY
       - name: Check documentation and diff integrity
         run: |
           test -s docs/MASTER_ROADMAP.md
