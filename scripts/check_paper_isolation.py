@@ -40,7 +40,7 @@ AUTHORITY = (
     "paper_event_replay", "event_wire", "professional_rules", "paper_reconciled_admission",
     "research_job_store", "research_worker_fixture", "paper_breakers", "paper_review_record",
     "paper_opportunity_report", "paper_portfolio_report", "research_registry_store", "paper_stress",
-    "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing", "paper_admin_view",
+    "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing", "paper_admin_view", "paper_signal_review",
 )
 STANDARD = {
     "bisect", "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
