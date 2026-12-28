@@ -60,7 +60,7 @@ def _assess(mandate: Mandate, state: FinancialSnapshot, proposal: SpotProposal,
     if (type(mandate) is not Mandate or type(state) is not FinancialSnapshot
             or type(proposal) is not SpotProposal):
         raise TypeError("Validated domain objects are required")
-    utc_time(now)
+    now = utc_time(now)
     reasons: list[Reason] = []
     if (state.scope.environment is not Environment.PAPER
             or proposal.scope.environment is not Environment.PAPER):
@@ -160,7 +160,7 @@ class PaperReservationBook:
     def reserve(self, proposal: SpotProposal, now: datetime) -> PaperDecision:
         if type(proposal) is not SpotProposal:
             raise TypeError("Validated proposal required")
-        utc_time(now)
+        now = utc_time(now)
         with self._lock, localcontext(_FINANCIAL_CONTEXT):
             if now < self._last_observed_at:
                 self._clock_compromised = True

@@ -8,14 +8,16 @@ must enforce those boundaries and scope-wide unique identities atomically.
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from decimal import Context, Decimal, localcontext
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 from enum import Enum
 import re
 
 from ai_quant.domain import Environment, Scope, SpotProposal, utc_time, validate_decimal
 
 _ZERO = Decimal(0)
-_CONTEXT = Context(prec=80)
+_CONTEXT = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+                   capitals=1, clamp=0, flags=[], traps=[InvalidOperation, DivisionByZero, Overflow])
+_MAX_SEQUENCE = 2**63 - 1
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _MAX_CASH_AUD = Decimal("1000000000001000000000000")
 
@@ -59,7 +61,7 @@ class PaperOrderIntent:
             raise TypeError("A validated spot proposal is required")
         if self.proposal.scope.environment is not Environment.PAPER:
             raise ValueError("Only paper intents are supported")
-        utc_time(self.created_at)
+        object.__setattr__(self, "created_at", utc_time(self.created_at))
         if (not timedelta(0) <= self.created_at - self.proposal.observed_at
                 <= timedelta(seconds=60) or self.created_at >= self.proposal.expires_at):
             raise ValueError("Proposal is not fresh at intent creation")
@@ -88,9 +90,9 @@ class _Event:
         _identity(self.order_id)
         if type(self.scope) is not Scope:
             raise TypeError("An explicit event scope is required")
-        if type(self.sequence) is not int or self.sequence <= 0:
-            raise ValueError("Event sequence must be a positive integer")
-        utc_time(self.occurred_at)
+        if type(self.sequence) is not int or not 1 <= self.sequence <= _MAX_SEQUENCE:
+            raise ValueError("Event sequence must be a positive signed 64-bit integer")
+        object.__setattr__(self, "occurred_at", utc_time(self.occurred_at))
 
 
 @dataclass(frozen=True, slots=True)

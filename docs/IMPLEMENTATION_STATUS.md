@@ -48,3 +48,18 @@ No complete work package or release gate has yet been independently accepted. Th
 
 - `LIVE_TRADING_ENABLED=false`
 - `RELEASE_QUALIFIED=false`
+
+## Parallel sprint 02
+
+The integrated synthetic transaction now connects validated instrument and financial candidate admission, the immutable paper intent, a committed PostgreSQL reservation, canonical replay evidence, confirmed terminal settlement and balanced AUD journal projection. This is a local test fixture, not a production account or execution route.
+
+- The optional pure-Python PostgreSQL driver is hash-locked, with the conditional Python 3.12 dependency pinned. A private environment verified wheel contents, imports, exact numeric adaptation and actual socket-only SQL commit/rollback; see [driver qualification](POSTGRES_DRIVER_QUALIFICATION.md).
+- Migration 0002 preserves historical reservations, keeps consumed cash committed against both ceilings, releases only confirmed unused reserved capital, and rejects conflicting settlement identities or evidence. The immutable settlement records project balanced cash, acquired-cost and fee entries. Both migration suites passed against isolated PostgreSQL 16.16.
+- Composite paper candidate admission applies instrument and financial limits before emitting a contextual intent digest. Ordered canonical event replay verifies digest, scope, order, sequence and exact terminal amounts. The synthetic OHLCV reference uses verified trades, explicit missing bars and observation cutoffs.
+- Independent adversarial review found six additional baseline regressions. Integrated fixes freeze UTC evidence, refuse same-asset spot proposals, bound event sequence values, make decimal contexts independent of mutable defaults and preserve fail-closed clock behavior. [Contract and replay evidence](CONTRACT_REPLAY_ADVERSARIAL.md) records the baseline and integrated result.
+
+Local integrated verification on Python 3.12.3: **161 tests discovered; 132 offline tests passed, 26 PostgreSQL reservation/settlement tests passed in the separate fixture, and three actual driver workflow tests passed.** One end-to-end case commits a reservation, reconnects from a new database connection, replays a confirmed synthetic full fill, settles exactly once, and verifies balanced journal values; the other cases protect an unconfirmed partial cancellation and reject risk-denied or tampered evidence. Database restart snapshots across reservation, settlement, journal and balances matched exactly. The fixture scripts stop their own database instances.
+
+These are synthetic acquisition and terminal-settlement tests only. Individual fill event persistence, durable per-order intermediate state, authenticated reconciliation, complete position/valuation/P&L accounting, authoritative database roles, cross-process risk and mandate fencing, and real market-data and execution qualification remain open. The Python 3.13 driver/SQL tests are part of CI; they were not run on the local Python 3.12 host.
+
+No complete release gate is claimed from these partial results. Live trading and release qualification remain disabled.
