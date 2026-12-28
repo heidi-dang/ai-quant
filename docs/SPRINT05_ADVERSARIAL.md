@@ -42,12 +42,12 @@ Independent direct baseline reproduction with the current three-argument Positio
 
 The projection calls replay_order without instrument metadata, which therefore omits lattice validation. The new regressions use mandatory `PositionInput(..., instrument=...)` and require exact cost basis on an aligned subminimum partial fill, rejection of off-lattice fills, and instrument-sensitive evidence provenance; all three methods error on the baseline's unexpected instrument keyword. The integration source fix must be measured against those regressions.
 
-Restricted admission concerns separately diagnosed by source inspection and captured in opt-in driver regressions (not executed in this offline review):
+Restricted admission concerns were separately diagnosed by source inspection and reproduced against the actual isolated PostgreSQL driver fixture:
 
 - The adapter's `_admit` uses only the request's Mandate. The SQL grant and consumption bind digest/epoch/version and commitment, but do not compare all four request settings to the independent current mandate row. The existing SQL consumes authorized commitment after validating mandate capital alone. A stricter stored probability threshold can therefore be bypassed by a looser request if an otherwise valid digest grant exists.
 - Candidate freshness is checked against database time before calling the SQL consumption function. The latter checks grant and mandate expiry after row locks/writes, but not the candidate's independently derived freshness/expiry deadline. A grant with a longer expiry can therefore allow after the candidate deadline passes during a blocked or slow transaction. A dedicated private test inserts only a fixture-owned delay trigger and removes it after checking zero reservations, with a precondition that fixture setup ends before candidate expiry.
 
-These two PostgreSQL cases are intentionally unclaimed until actually run against both baseline and fixed isolated candidates.
+Actual isolated baseline execution: PostgreSQL 16.16, existing hash-qualified psycopg 3.3.11 pure-Python driver environment, new private local-only socket cluster, migrations 0001–0005. Both driver regressions failed as expected in 4.864 seconds: the stricter stored mandate test and the candidate-deadline-during-reservation-write test both returned successfully instead of raising. No global package installation or unrelated database was touched. The private server was stopped after testing. These measured failures must be rerun on the fixed integrated candidate; a green result is not inferred.
 
 ## Remaining qualification
 
