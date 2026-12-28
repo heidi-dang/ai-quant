@@ -278,3 +278,112 @@ class StrategyContractTests(unittest.TestCase):
                 replace(row, **changes)
         with self.assertRaises(ValueError):
             evaluate(holding_since=T + timedelta(seconds=1))
+
+
+class StrategyBoundaryRegressionTests(unittest.TestCase):
+    def test_typed_strategy_identity_product_units_and_costs_cannot_be_implicit(self):
+        cases = (
+            (lambda: replace(SPEC, strategy_id=""), ValueError, "identity"),
+            (lambda: replace(SPEC, base=SPEC.quote), ValueError, "distinct"),
+            (lambda: replace(SPEC, quote="usd"), ValueError, "distinct"),
+            (lambda: replace(SPEC, product="spot_long_only"), ValueError, "spot product"),
+            (lambda: replace(SPEC, expires_at=SPEC.registered_at), ValueError, "validity"),
+            (lambda: replace(SPEC, costs={"fee_bps": 0, "slippage_bps": 0}), TypeError, "cost assumption"),
+            (lambda: replace(SPEC, feature_requirements=list(REQUIREMENTS)), TypeError, "feature requirements"),
+            (lambda: replace(SPEC, feature_requirements=(object(),)), TypeError, "feature requirements"),
+            (lambda: FeatureRef("last_price"), TypeError, "feature reference"),
+            (lambda: FeatureRequirement("last_price", 60), TypeError, "required feature"),
+            (lambda: Literal("quote_per_base", D("1")), TypeError, "numeric unit"),
+            (lambda: Comparison(ComparisonOperator.EQ, object(), Literal(PRICE, D("1"))),
+             TypeError, "typed feature references"),
+            (lambda: BooleanExpression("any", (ENTRY, EXIT)), TypeError, "Boolean operator"),
+        )
+        for operation, error, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(error, message):
+                operation()
+
+    def test_wire_enum_timestamp_number_and_declaration_bounds_are_strict(self):
+        body = json.loads(SPEC.canonical_bytes())
+        cases = (
+            ({"product": 1}, TypeError, "enum wire"),
+            ({"registered_at": 123}, TypeError, "timestamp"),
+            ({"registered_at": SPEC.registered_at.isoformat(timespec="microseconds")},
+             ValueError, "canonical UTC"),
+            ({"entry": {"left": {"feature": "last_price"}}},
+             ValueError, "Typed strategy expression"),
+            ({"entry": ["gt", "last_price", "100"]}, ValueError, "Typed strategy expression"),
+            ({"version": 10**21}, ValueError, "integer exceeds bound"),
+            ({"version": 2**63}, ValueError, "integer exceeds bound"),
+            ({"feature_requirements": body["feature_requirements"] * 3},
+             ValueError, "feature or failure-mode declarations"),
+            ({"failure_modes": "missing_evidence"}, ValueError, "feature or failure-mode declarations"),
+        )
+        for changes, error, message in cases:
+            raw = json.dumps(body | changes, sort_keys=True, separators=(",", ":")).encode()
+            with self.subTest(changes=changes), self.assertRaisesRegex(error, message):
+                parse_strategy_spec(raw)
+
+    def test_frame_rejects_mutable_duplicate_reordered_or_untyped_observations(self):
+        evidence = frame()
+        observations = evidence.observations
+        cases = (
+            (list(observations), "Immutable bounded"),
+            ((object(),), "Immutable bounded"),
+            ((observations[0],) + observations, "unique and sorted"),
+            (tuple(reversed(observations)), "unique and sorted"),
+        )
+        for rows, message in cases:
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, message):
+                replace(evidence, observations=rows)
+        for spec, malformed_frame in ((object(), evidence), (SPEC, {"observations": observations})):
+            with self.assertRaisesRegex(TypeError, "Validated strategy and typed synthetic evidence"):
+                evaluate_strategy(spec, malformed_frame, expected_spec_sha256=SPEC.sha256,
+                                  expected_frame_sha256=evidence.sha256, decision_at=T)
+
+    def test_exit_only_feature_cannot_be_skipped_when_entry_is_true_or_horizon_elapsed(self):
+        exit_ = Comparison(ComparisonOperator.LT, FeatureRef(Feature.SLOW_MEAN),
+                           Literal(PRICE, D("100")))
+        requirements = tuple(sorted(
+            (*REQUIREMENTS, FeatureRequirement(Feature.SLOW_MEAN, 30)),
+            key=lambda row: row.feature.value,
+        ))
+        spec = replace(SPEC, exit=exit_, feature_requirements=requirements)
+        base = frame()
+        for holding in (None, T - timedelta(seconds=60)):
+            result = evaluate(spec, base, holding_since=holding)
+            self.assertIn(StrategyReason.FEATURE_COVERAGE, result.reasons)
+            self.assertEqual(result.status, StrategyStatus.ABSTAIN)
+            self.assertIsNone(result.exit)
+        for observation, reason in (
+            (obs(Feature.SLOW_MEAN, None, status=EvidenceStatus.UNKNOWN),
+             StrategyReason.UNKNOWN_EVIDENCE),
+            (obs(Feature.SLOW_MEAN, "90", available_at=T + timedelta(seconds=1)),
+             StrategyReason.FUTURE_EVIDENCE),
+            (obs(Feature.SLOW_MEAN, "90", occurred_at=T - timedelta(seconds=31)),
+             StrategyReason.STALE_EVIDENCE),
+        ):
+            evidence = replace(base, observations=tuple(sorted(
+                (*base.observations, observation), key=lambda row: row.feature.value)))
+            result = evaluate(spec, evidence, holding_since=T - timedelta(seconds=1))
+            self.assertIn(reason, result.reasons)
+            self.assertEqual(result.status, StrategyStatus.ABSTAIN)
+            self.assertIsNone(result.exit)
+        current = replace(base, observations=tuple(sorted(
+            (*base.observations, obs(Feature.SLOW_MEAN, "90")), key=lambda row: row.feature.value)))
+        result = evaluate(spec, current, holding_since=T - timedelta(seconds=1))
+        self.assertTrue(result.exit)
+        self.assertEqual(result.status, StrategyStatus.EXIT_HYPOTHESIS)
+        self.assertFalse(result.actionable)
+
+    def test_independent_pins_and_pre_registration_are_required_for_any_hypothesis(self):
+        for overrides in (
+            {"expected_spec_sha256": None}, {"expected_frame_sha256": None},
+        ):
+            result = evaluate(**overrides)
+            self.assertIn(StrategyReason.PIN_MISMATCH, result.reasons)
+            self.assertEqual(result.status, StrategyStatus.ABSTAIN)
+        before = evaluate(decision_at=SPEC.registered_at - timedelta(microseconds=1))
+        self.assertIn(StrategyReason.SPEC_NOT_CURRENT, before.reasons)
+        self.assertEqual(before.status, StrategyStatus.ABSTAIN)
+        with self.assertRaisesRegex(ValueError, "holding timestamp"):
+            evaluate(holding_since=SPEC.registered_at - timedelta(microseconds=1))
