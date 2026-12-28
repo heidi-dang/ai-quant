@@ -2,7 +2,7 @@
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
-from decimal import localcontext
+from decimal import Decimal, localcontext
 import unittest
 
 from ai_quant.domain import Environment, Scope
@@ -11,6 +11,8 @@ from ai_quant.paper_opportunity_report import (
     build_opportunity_report, verify_opportunity_report,
 )
 from ai_quant.professional_rules import RuleId, RuleStatus
+from ai_quant.research_depth_cost import DepthSlice, DepthStatus
+from ai_quant.research_uncertainty import BlockSupport
 from ai_quant.strategy_contract import StrategyStatus, evaluate_strategy
 from tests.test_paper_exposure import T
 from tests.test_professional_rules import REQUEST, evaluate as evaluate_rules
@@ -81,8 +83,16 @@ class OpportunityReportTests(unittest.TestCase):
         self.assertFalse(report.actionable)
         self.assertFalse(report.model_promoted)
         self.assertTrue(report.research_only)
+        self.assertIs(report.strategy.status, StrategyStatus.ENTRY_HYPOTHESIS)
+        self.assertTrue(report.strategy.entry)
+        self.assertIs(report.depth.status, DepthStatus.FULL)
+        self.assertFalse(report.actionable)
         self.assertEqual(report, make_report())
         self.assertEqual(report.sha256, make_report().sha256)
+        self.assertEqual(
+            report.sha256,
+            "a27ae8f55574b3c76d4ded7177482f17786f10c2dd548cdc3b6ed37895df64ef",
+        )
         with localcontext() as context:
             context.prec = 2
             self.assertEqual(report.sha256, make_report().sha256)
@@ -185,14 +195,23 @@ class OpportunityReportTests(unittest.TestCase):
         self.assertEqual(make_report(cutoff=at_uncertainty).cutoff, at_uncertainty)
 
     def test_contrarian_risks_must_be_explicit_bounded_and_unique(self):
+        wrong_type = object()
         for risks in (
             (),
             (RISKS[1], RISKS[0]),
             (RISKS[0], RISKS[0]),
             [RISKS[0]],
+            (RISKS[0], wrong_type),
+            tuple(ContrarianRisk(f"risk-{index:02}", "bounded", "3" * 64)
+                  for index in range(65)),
         ):
-            with self.subTest(risks=risks), self.assertRaises((ValueError, TypeError)):
+            with self.subTest(risk_count=len(risks)), self.assertRaises((ValueError, TypeError)):
                 make_report(contrarian_risks=risks)
+        at_statement_limit = replace(RISKS[0], statement="x" * 1024)
+        self.assertEqual(len(at_statement_limit.statement), 1024)
+        bounded = make_report(contrarian_risks=(at_statement_limit, RISKS[1]))
+        self.assertEqual(bounded.contrarian_risks[0], at_statement_limit)
+        self.assertNotEqual(bounded.sha256, make_report().sha256)
         for changes in (
             {"risk_id": ""},
             {"risk_id": "bad risk"},
@@ -209,6 +228,78 @@ class OpportunityReportTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             RISKS[0].risk_id = "changed"
 
+    def test_nested_evidence_boundaries_reject_malformed_support_and_bootstrap(self):
+        bad_supports = (
+            object(),
+            replace(UNCERTAINTY.training, observations=True),
+            replace(UNCERTAINTY.training, filled=-1),
+            replace(UNCERTAINTY.training, filled=3),
+        )
+        for support in bad_supports:
+            with self.subTest(support_type=type(support).__name__), self.assertRaises(
+                    (ValueError, TypeError)):
+                make_report(uncertainty=replace(UNCERTAINTY, training=support))
+
+        valid_support = BlockSupport(0, 0, 0, 0, 0, 0)
+        self.assertEqual(make_report(
+            uncertainty=replace(UNCERTAINTY, training=valid_support)
+        ).uncertainty.training, valid_support)
+
+        valid = UNCERTAINTY.validation
+        malformed_bootstraps = (
+            object(),
+            replace(valid, status="complete"),
+            replace(valid, support=object()),
+            replace(valid, point_rate="0.5"),
+            replace(valid, lower=Decimal("NaN")),
+            replace(valid, upper=Decimal("1.01")),
+            replace(valid, completed_resamples=True),
+            replace(valid, zero_fill_resamples=-1),
+        )
+        for bootstrap in malformed_bootstraps:
+            with self.subTest(bootstrap_type=type(bootstrap).__name__), self.assertRaises(
+                    (ValueError, TypeError)):
+                make_report(uncertainty=replace(UNCERTAINTY, validation=bootstrap))
+
+        missing_rates = replace(
+            valid, point_rate=None, lower=None, upper=None, one_sided_lower=None,
+        )
+        self.assertIsNone(make_report(
+            uncertainty=replace(UNCERTAINTY, validation=missing_rates)
+        ).uncertainty.validation.point_rate)
+        with self.assertRaises(ValueError):
+            make_report(uncertainty=replace(UNCERTAINTY, definition="  "))
+
+    def test_strategy_depth_staleness_and_optional_depth_evidence(self):
+        held = replace(STRATEGY, holding_since=STRATEGY.decision_at)
+        self.assertEqual(make_report(strategy=held, pins=pins_for(strategy=held)).strategy,
+                         held)
+        with self.assertRaises(ValueError):
+            make_report(strategy=replace(
+                STRATEGY, holding_since=STRATEGY.decision_at + timedelta(microseconds=1),
+            ))
+
+        future = CUTOFF + timedelta(microseconds=1)
+        for name, evidence, changes in (
+            ("strategy", STRATEGY, {"decision_at": future}),
+            ("uncertainty", UNCERTAINTY, {"evaluated_at": future}),
+            ("depth", DEPTH, {"cutoff": future}),
+        ):
+            with self.subTest(evidence=name), self.assertRaises(OpportunityReportError):
+                make_report(**{name: replace(evidence, **changes)})
+
+        no_cash_receipt_value = replace(DEPTH, cash_remaining_aud=None)
+        report = make_report(depth=no_cash_receipt_value)
+        self.assertIsNone(report.depth.cash_remaining_aud)
+        for slices in ([], (object(),)):
+            with self.subTest(slices_type=type(slices).__name__), self.assertRaises(TypeError):
+                make_report(depth=replace(DEPTH, slices=slices))
+        bad_slice = DepthSlice(
+            Decimal("10"), Decimal("1"), Decimal("-1"), Decimal("0"),
+        )
+        with self.assertRaises(ValueError):
+            make_report(depth=replace(DEPTH, slices=(bad_slice,)))
+
     def test_report_scope_and_typed_evidence_are_strict(self):
         for changes in (
             {"scope": "fixture"},
@@ -224,6 +315,8 @@ class OpportunityReportTests(unittest.TestCase):
         ):
             with self.subTest(name=name), self.assertRaises((ValueError, TypeError)):
                 make_report(**{name: value})
+        with self.assertRaises(ValueError):
+            replace(make_report(), schema_version=2)
 
     def test_malformed_nested_receipt_fields_are_rejected(self):
         for evidence, changes in (
