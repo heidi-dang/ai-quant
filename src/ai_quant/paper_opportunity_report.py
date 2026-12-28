@@ -25,10 +25,10 @@ from ai_quant.professional_rules import (
     RuleId, RuleReport, RuleStatus, verify_rule_report,
 )
 from ai_quant.research_depth_cost import (
-    DepthCostReceipt, DepthReason, DepthSlice, DepthStatus,
+    DepthCostReceipt, DepthReason, DepthSlice, DepthStatus, depth_receipt_digest,
 )
 from ai_quant.research_uncertainty import (
-    BlockSupport, BootstrapReport, BootstrapStatus, UncertaintyReceipt,
+    BlockSupport, BootstrapReport, BootstrapStatus, UncertaintyReceipt, uncertainty_receipt_digest,
 )
 from ai_quant.research_validation import ValidationStatus
 from ai_quant.strategy_contract import (
@@ -312,6 +312,10 @@ class OpportunityReport:
                         "Strategy specification")
         _compare_optional_digest(self.strategy.frame_sha256, self.pins.strategy_frame_sha256,
                                  "Strategy evidence frame")
+        _compare_digest(uncertainty_receipt_digest(self.uncertainty),
+                        self.uncertainty.provenance_sha256, "Uncertainty receipt content")
+        _compare_digest(depth_receipt_digest(self.depth),
+                        self.depth.provenance_sha256, "Depth-cost receipt content")
         _compare_digest(self.uncertainty.provenance_sha256,
                         self.pins.uncertainty_provenance_sha256, "Uncertainty receipt")
         _compare_digest(self.depth.provenance_sha256, self.pins.depth_provenance_sha256,

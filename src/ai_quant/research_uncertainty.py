@@ -168,6 +168,20 @@ class UncertaintyReceipt:
         return False
 
 
+def uncertainty_receipt_digest(receipt: UncertaintyReceipt) -> str:
+    """Reconstruct the v1 receipt content hash, not its stored provenance stamp."""
+    if type(receipt) is not UncertaintyReceipt:
+        raise TypeError("Typed uncertainty receipt required")
+    return canonical_hash({
+        "schema": "synthetic-moving-block-bootstrap-receipt-v1",
+        "definition": receipt.definition, "plan_sha256": receipt.plan_sha256,
+        "split_sha256": receipt.split_sha256, "dataset_sha256": receipt.dataset_sha256,
+        "outcomes_sha256": receipt.outcomes_sha256, "split_status": receipt.split_status.value,
+        "evaluated_at": receipt.evaluated_at, "training": _support_payload(receipt.training),
+        "validation": _report_payload(receipt.validation), "holdout": _report_payload(receipt.holdout),
+    })
+
+
 def _support(rows: tuple[OutcomeRecord, ...], length: int) -> BlockSupport:
     filled = sum(row.filled for row in rows)
     return BlockSupport(len(rows), filled, len(rows) - filled, sum(row.won for row in rows),

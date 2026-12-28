@@ -129,6 +129,27 @@ class DepthCostReceipt:
         return True
 
 
+def depth_receipt_digest(receipt: DepthCostReceipt) -> str:
+    """Reconstruct the original v1 receipt content hash, not its stored stamp."""
+    if type(receipt) is not DepthCostReceipt:
+        raise TypeError("Typed depth-cost receipt required")
+    values = (
+        receipt.filled_base, receipt.unfilled_base, receipt.gross_notional_aud,
+        receipt.fees_aud, receipt.total_cost_aud, receipt.cash_remaining_aud,
+        receipt.reference_ask_aud, receipt.worst_price_aud, receipt.average_price_aud,
+        receipt.worst_slippage_bps,
+    )
+    return canonical_hash({
+        "schema": "synthetic-depth-cost-receipt-v1",
+        "status": receipt.status.value, "reason": receipt.reason.value,
+        "cutoff": receipt.cutoff, "view_sha256": receipt.view_sha256,
+        "plan_sha256": receipt.plan_sha256, "requested_base": receipt.requested_base,
+        "values": [_text(value) for value in values],
+        "slices": [[_text(row.price_aud), _text(row.quantity_base), _text(row.notional_aud),
+                    _text(row.fee_aud)] for row in receipt.slices],
+    })
+
+
 def _cost(price: int, quantity: int, fee_bps: int) -> tuple[int, int]:
     gross = _ceil(price * quantity, _UNIT)
     fee = _ceil(gross * fee_bps, _BPS)
