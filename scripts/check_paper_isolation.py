@@ -24,7 +24,7 @@ RESEARCH = (
     "research_validation", "research_metrics", "source_lineage", "binance_archive",
     "tool_policy", "paper_orderbook", "research_jobs",
     "research_indicators", "research_regimes", "research_model_registry", "research_rate_budget",
-    "strategy_contract", "research_depth_cost",
+    "strategy_contract", "research_depth_cost", "research_trial_control", "research_uncertainty",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
@@ -32,11 +32,11 @@ AUTHORITY = (
     "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal",
     "paper_valuation", "paper_recovery", "recovery_wire", "paper_recovery_store",
     "paper_event_replay", "event_wire", "professional_rules", "paper_reconciled_admission",
-    "research_job_store",
+    "research_job_store", "research_worker_fixture",
 )
 STANDARD = {
     "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
-    "io", "os", "pathlib", "re", "stat", "threading", "typing", "uuid", "zipfile", "zlib",
+    "io", "math", "os", "pathlib", "re", "stat", "threading", "typing", "uuid", "zipfile", "zlib",
 }
 
 
@@ -270,7 +270,8 @@ def postgres_fixture():
                          "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
                          "0007_paper_bound_admission.sql", "0008_paper_locked_risk.sql",
                          "0009_paper_fill_identity.sql", "0010_paper_risk_snapshot.sql",
-                         "0011_paper_recovery_journal.sql", "0012_paper_reconciled_admission.sql"):
+                         "0011_paper_recovery_journal.sql", "0012_paper_reconciled_admission.sql",
+                         "0013_paper_disposal.sql"):
             migration = ROOT / "database" / "migrations" / filename
             run([psql, "-X", "-w", "-qAt", "-h", sock, "-p", "5432",
                  "-U", "paper_isolation_fixture", "-d", "postgres",
@@ -322,6 +323,10 @@ def postgres_fixture():
             "DELETE FROM paper_ledger.reconciled_admission_receipts",
             "TRUNCATE paper_ledger.reconciled_admission_receipts",
             "SET ROLE ai_quant_paper_reconciled_admitter",
+            "SET ROLE ai_quant_paper_disposal_recorder",
+            "SELECT * FROM paper_ledger.hypothetical_disposals",
+            "SELECT * FROM paper_ledger.hypothetical_disposal_balances",
+            "SELECT paper_ledger.record_hypothetical_disposal('paper','isolation','{}',repeat('a',64))",
             "SELECT paper_ledger.consume_reconciled_authorization("
             "'paper','isolation','auth','intent',repeat('a',64),1,1,1,'{}',"
             "'snapshot',1,1,repeat('b',64))",
@@ -340,6 +345,8 @@ def postgres_fixture():
         require(sql("SELECT count(*) FROM paper_ledger.reconciled_admission_receipts")
                 .stdout.strip() == "0",
                 "Unauthorized attempt created a reconciled admission receipt")
+        require(sql("SELECT count(*) FROM paper_ledger.hypothetical_disposals").stdout.strip() == "0",
+                "Unauthorized attempt created a hypothetical disposal")
         print(f"PostgreSQL private socket fixture: {len(attempts)} SQL privilege denials (42501)")
         print("Fixture balance, reservations, settlements, events and reconciled admission receipts unchanged")
     finally:

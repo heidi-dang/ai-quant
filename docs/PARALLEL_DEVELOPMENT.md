@@ -4,7 +4,7 @@ The goal is to develop the 96-work-package roadmap as quickly as the dependencie
 
 ## Working model
 
-One integration lead maintains the sprint baseline, shared interfaces, acceptance evidence and protected main branch. Six specialist tracks run independently in isolated branches and worktrees. Each track owns a limited set of files and delivers reviewed source and reproducible tests. The lead merges their changes into an integration branch, runs the full suite, reconciles interfaces and reviews the combined result before opening a pull request.
+One integration lead maintains the sprint baseline, shared interfaces, acceptance evidence and protected main branch. Six specialist tracks can run independently in isolated branches and worktrees. Use agents only if authorized and available inside the owner’s MCP; otherwise the integration lead implements the slices directly and runs independent fixture jobs in parallel. Each track owns a limited set of files and delivers reviewed source and reproducible tests. The lead merges their changes into an integration branch, runs the full suite, reconciles interfaces and reviews the combined result before opening a pull request.
 
 | Track | Initial responsibility | Roadmap focus |
 | --- | --- | --- |

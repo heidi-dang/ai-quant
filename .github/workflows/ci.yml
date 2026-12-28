@@ -80,6 +80,8 @@ jobs:
           echo "PG_CLIENT_BINDIR=$bin" >> "$GITHUB_ENV"
       - name: Verify isolated ledger, event, authority, position, risk snapshot and reconciled admission migrations with restart recovery
         run: bash scripts/test_paper_reconciled_admission.sh
+      - name: Verify segregated hypothetical disposal accounting and restart integrity
+        run: bash scripts/test_paper_disposal.sh
       - name: Verify research isolation and database privilege boundaries
         run: python scripts/check_paper_isolation.py --require-kernel --postgres
       - name: Verify SCRAM-authenticated paper authority roles
