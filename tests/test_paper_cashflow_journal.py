@@ -147,8 +147,11 @@ class CashflowJournalTests(unittest.TestCase):
                       (debit,replace(credit,account=Account.CASH))):
             with self.subTest(lines=lines),self.assertRaises(ValueError):
                 replace(valid,lines=lines)
-        with self.assertRaises(ValueError):
+        # Dataclasses reject init=False replacements on both interpreters;
+        # Python 3.13 raises TypeError rather than Python 3.12 ValueError.
+        with self.assertRaises((ValueError,TypeError)):
             replace(self.replay(),admission_ready=True)
+        self.assertFalse(self.replay().admission_ready)
 
     def test_seeded_independent_integer_conservation_and_reordered_replay(self):
         import random
