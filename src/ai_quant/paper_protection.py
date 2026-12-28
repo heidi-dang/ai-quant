@@ -95,6 +95,8 @@ _ENTRY_PAUSE_REASONS = frozenset({
     ProtectionReason.STOP_NOT_ACTIVE,
     ProtectionReason.STOP_EVIDENCE_INCONSISTENT,
     ProtectionReason.DISCONNECT_CANCEL_RISK,
+    ProtectionReason.STOP_WIDENING,
+    ProtectionReason.PLANNED_LOSS_EXPANSION,
 })
 
 
@@ -574,9 +576,7 @@ def _header(position: ConfirmedSpotPosition, stop: ProtectiveStopEvidence, *,
             reasons.add(ProtectionReason.STOP_NOT_ACTIVE)
         if not _stop_consistency(position, stop):
             reasons.add(ProtectionReason.STOP_EVIDENCE_INCONSISTENT)
-    if (stop.disconnect_timer_active
-            and (stop.reduce_semantics is not ReduceSemantics.QUALIFIED_REDUCE_ONLY
-                 or stop.stop_state is StopState.UNKNOWN)):
+    if stop.disconnect_timer_active:
         reasons.add(ProtectionReason.DISCONNECT_CANCEL_RISK)
     with localcontext(_CONTEXT):
         original_loss = ((stop.entry_price_aud - stop.approved_stop_price_aud)

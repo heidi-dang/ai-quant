@@ -147,6 +147,16 @@ class ProtectionEvidenceTests(unittest.TestCase):
                 self.assertFalse(decision.automatic_cancel)
                 self.assertFalse(decision.cancel_protection)
 
+    def test_disconnect_timer_blocks_even_when_other_fixture_flags_look_healthy(self):
+        stop = make_stop(disconnect_timer_active=True)
+        decision = assess(stop=stop)
+        self.assertIn(ProtectionReason.DISCONNECT_CANCEL_RISK, decision.reasons)
+        self.assertTrue(decision.review_required)
+        self.assertTrue(decision.entry_paused)
+        self.assertEqual(decision.hypothetical_reduce_quantity, D("0"))
+        self.assertFalse(decision.cancel_protection)
+        self.assertFalse(decision.automatic_cancel)
+
     def test_f46_stop_widening_rejects_original_planned_loss_expansion(self):
         position = make_position(quantity="4", intended="4")
         stop = make_stop(position, proposed_stop_price_aud=D("16"))
@@ -155,6 +165,7 @@ class ProtectionEvidenceTests(unittest.TestCase):
         self.assertIn(ProtectionReason.STOP_WIDENING, decision.reasons)
         self.assertIn(ProtectionReason.PLANNED_LOSS_EXPANSION, decision.reasons)
         self.assertTrue(decision.review_required)
+        self.assertTrue(decision.entry_paused)
         self.assertTrue(report.review_required)
         self.assertEqual(decision.original_planned_loss_aud, D("8"))
         self.assertEqual(decision.proposed_planned_loss_aud, D("16"))
@@ -420,7 +431,9 @@ class ProtectionEvidenceTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             derive(requests=(object(),))
         with self.assertRaises(TypeError):
-            derive(requests=None)
+            derive_protection(POSITION, STOP, None, now=NOW,
+                              expected_position_digest=POSITION.sha256,
+                              expected_stop_digest=STOP.sha256)
         with self.assertRaises(ValueError):
             derive(mandate=MANDATE, entry_win_probability=D("1.1"))
         with self.assertRaises(TypeError):
