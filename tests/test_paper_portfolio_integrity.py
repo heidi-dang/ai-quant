@@ -128,3 +128,66 @@ class PaperPortfolioIntegrityTests(unittest.TestCase):
         with localcontext() as context:
             context.prec=2
             self.assertEqual(project(evidence),result)
+
+    def assert_inconsistent(self,evidence,**overrides):
+        result=project(evidence,**overrides)
+        self.assertEqual(result.status,PortfolioStatus.ABSTAINED)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE,result.reasons)
+        self.assertIsNone(result.actual)
+        self.assertIsNone(result.hypothetical)
+
+    def test_duplicate_snapshot_headers_and_pending_held_identity(self):
+        snapshot,exposure,disposal=make_evidence()
+        for changed in (
+            replace(snapshot,commitments=snapshot.commitments*2),
+            replace(snapshot,positions=snapshot.positions*2),
+            replace(snapshot,commitments=(replace(snapshot.commitments[0],
+                order_id=snapshot.positions[0].order_ids[0]),)),
+        ):
+            with self.subTest(changed=changed):
+                self.assert_inconsistent((changed,replace(exposure,snapshot_sha256=changed.sha256),disposal))
+
+    def test_exposure_amount_and_acquisition_digest_independently_reconcile(self):
+        snapshot,exposure,disposal=make_evidence()
+        for changed in (
+            replace(exposure,pending=(replace(exposure.pending[0],quantity=D(2)),)),
+            replace(exposure,held=(replace(exposure.held[0],position_evidence_sha256="a"*64),)+exposure.held[1:]),
+        ):
+            self.assert_inconsistent((snapshot,changed,disposal))
+
+    def test_malformed_external_terminal_time_and_uuid_are_rejected(self):
+        snapshot,exposure,disposal=make_evidence()
+        receipt=disposal.disposals[0]
+        for malformed in (replace(receipt,terminal_at="2026-01-01"),replace(receipt,disposal_id="x"*36)):
+            self.assert_inconsistent((snapshot,exposure,replace(disposal,disposals=(malformed,))))
+
+    def test_duplicate_receipt_lot_identity_and_disposal_order_collision(self):
+        snapshot,exposure,disposal=make_evidence()
+        receipt=disposal.disposals[0]
+        for changed in (
+            replace(disposal,disposals=(receipt,receipt)),
+            replace(disposal,remaining_lots=disposal.remaining_lots*2),
+            replace(disposal,disposals=(replace(receipt,disposal_id=snapshot.positions[0].order_ids[0]),)),
+        ):
+            self.assert_inconsistent((snapshot,exposure,repin_report(changed)))
+
+    def test_cross_order_acquisition_fill_identity_cannot_repeat(self):
+        snapshot,exposure,disposal=make_evidence(sales=())
+        first,second=disposal.remaining_lots
+        # All monetary and quantity totals remain intact. The external report
+        # nonetheless asserts one acquisition fill as two independent orders.
+        changed=replace(disposal,remaining_lots=(first,replace(second,
+            acquisition_fill_id=first.acquisition_fill_id)))
+        self.assert_inconsistent((snapshot,exposure,repin_report(changed)))
+
+    def test_confirmation_after_disposal_and_reused_sell_buy_fill_identity(self):
+        from datetime import timedelta
+        snapshot,exposure,disposal=make_evidence()
+        receipt=disposal.disposals[0]
+        lot=disposal.remaining_lots[0]
+        changed=replace(disposal,remaining_lots=(replace(lot,
+            confirmed_at=receipt.terminal_at+timedelta(seconds=1)),))
+        self.assert_inconsistent((snapshot,exposure,repin_report(changed)))
+        changed=replace(disposal,disposals=(replace(receipt,matches=tuple(
+            replace(match,disposal_fill_id=lot.acquisition_fill_id) for match in receipt.matches)),))
+        self.assert_inconsistent((snapshot,exposure,repin_report(changed)))
