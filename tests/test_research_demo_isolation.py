@@ -223,3 +223,45 @@ class DemoIsolationTests(unittest.TestCase):
         self.assertNotEqual(denied_false.digest,replace(denied_false,reasons=()).digest)
         with self.assertRaises(ValueError):
             replace(matched,submit_authorized=True)
+
+    def test_detached_receipt_pin_mismatch_cannot_report_fixture_match(self):
+        p=manifest(); o=observed(p)
+        result=assess(p,o)
+        for changed in (replace(result,expected_manifest_digest="f"*64),
+                        replace(result,expected_observation_digest="f"*64)):
+            self.assertFalse(changed.fixture_matches)
+            self.assertTrue(changed.incident)
+            self.assertFalse(changed.submit_authorized)
+            self.assertNotEqual(changed.digest,result.digest)
+
+    def test_detached_receipt_verification_recomputes_from_independent_inputs(self):
+        from ai_quant.research_demo_isolation import verify_isolation_receipt
+        p=manifest(); o=observed(p)
+        result=assess(p,o)
+        def verify(receipt,observation=o,**changes):
+            args=dict(expected_scope=DEMO,expected_manifest_digest=p.digest,
+                expected_observation_digest=observation.digest,now=T+timedelta(seconds=2),
+                expected_receipt_digest=receipt.digest)
+            return verify_isolation_receipt(receipt,p,observation,**(args|changes))
+        self.assertTrue(verify(result))
+        self.assertFalse(verify(result,expected_receipt_digest="f"*64))
+        self.assertFalse(verify(replace(result,expected_manifest_digest="f"*64)))
+        changed=observed(p,replace(p.demo,simulated=False))
+        denied=assess(p,changed)
+        self.assertTrue(verify(denied,changed))
+        self.assertFalse(verify(replace(denied,reasons=()),changed))
+        self.assertFalse(verify(result,changed))
+        self.assertFalse(verify(result,now=T+timedelta(seconds=3)))
+
+    def test_detached_verifier_rejects_wrong_type_and_noncanonical_clock(self):
+        from ai_quant.research_demo_isolation import verify_isolation_receipt
+        p=manifest(); o=observed(p); result=assess(p,o)
+        args=dict(expected_scope=DEMO,expected_manifest_digest=p.digest,
+            expected_observation_digest=o.digest,expected_receipt_digest=result.digest,
+            now=T+timedelta(seconds=2))
+        self.assertFalse(verify_isolation_receipt(None,p,o,**args))
+        shifted=replace(result,checked_at=result.checked_at.astimezone(timezone(timedelta(hours=1))))
+        self.assertEqual(shifted,result)
+        self.assertFalse(verify_isolation_receipt(shifted,p,o,**args))
+        with self.assertRaises(ValueError):
+            verify_isolation_receipt(result,p,o,**(args|{"expected_receipt_digest":"bad"}))

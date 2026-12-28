@@ -228,12 +228,20 @@ class IsolationReceipt:
 
     @property
     def fixture_matches(self) -> bool:
-        return not self.reasons
+        # A detached receipt must not report success if its own pin evidence
+        # contradicts itself. The full evaluator still needs to be reproduced
+        # to establish that the supplied reasons are complete.
+        pins=(self.manifest_digest,self.observation_digest,
+              self.expected_manifest_digest,self.expected_observation_digest)
+        return (type(self.reasons) is tuple and not self.reasons
+                and all(type(pin) is str and _DIGEST.fullmatch(pin) is not None for pin in pins)
+                and hmac.compare_digest(self.manifest_digest,self.expected_manifest_digest)
+                and hmac.compare_digest(self.observation_digest,self.expected_observation_digest))
 
     @property
     def incident(self) -> bool:
         """Synthetic incident indicator, not a report of a real request."""
-        return bool(self.reasons)
+        return not self.fixture_matches
 
 
 def assess_isolation(manifest: IsolationManifest, observation: ObservedBinding, *,
@@ -285,3 +293,30 @@ def assess_isolation(manifest: IsolationManifest, observation: ObservedBinding, 
     ordered = tuple(reason for reason in IsolationReason if reason in reasons)
     return IsolationReceipt(expected_scope, actual_manifest_digest, actual_observation_digest, checked,
                             ordered, expected_manifest_digest, expected_observation_digest)
+
+
+
+def verify_isolation_receipt(receipt: IsolationReceipt, manifest: IsolationManifest,
+                             observation: ObservedBinding, *, expected_scope: Scope,
+                             expected_manifest_digest: str, expected_observation_digest: str,
+                             expected_receipt_digest: str, now: datetime) -> bool:
+    """Reproduce a detached fixture receipt against independently pinned inputs.
+
+    A matching digest alone is insufficient: recompute every scope, resource,
+    time, flag and denial reason from the original manifest and observation.
+    This verifies faithful synthetic reporting, including denied receipts; it
+    never authenticates the declarations or qualifies actual deployment.
+    """
+    _digest(expected_receipt_digest)
+    if type(receipt) is not IsolationReceipt:
+        return False
+    recomputed=assess_isolation(manifest,observation,expected_scope=expected_scope,
+        expected_manifest_digest=expected_manifest_digest,
+        expected_observation_digest=expected_observation_digest,now=now)
+    if receipt != recomputed:
+        return False
+    try:
+        return (hmac.compare_digest(recomputed.digest,expected_receipt_digest)
+                and hmac.compare_digest(receipt.digest,expected_receipt_digest))
+    except (TypeError,ValueError,OverflowError):
+        return False
