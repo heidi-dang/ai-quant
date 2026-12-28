@@ -125,3 +125,16 @@ class RegimeTests(unittest.TestCase):
         with self.assertRaises(RegimeError):
             assess_stability(*calibration, *overlapping_sequence, plan,
                              expected_plan_sha256=plan.sha256)
+
+    def test_missing_regime_configuration_or_stability_plan(self):
+        calibration, holdout, plan = stability_fixture()
+        with self.assertRaises(RegimeError):
+            classify_regime(*calibration, CONFIG, None, decision_at=calibration[0].as_of)
+        with self.assertRaises(RegimeError):
+            assess_stability(*calibration, *holdout, None, expected_plan_sha256=plan.sha256)
+        with self.assertRaises(TypeError):
+            replace(plan, indicator_config=None)
+        with self.assertRaises(ValueError):
+            replace(plan, interval=timedelta(0))
+        with self.assertRaises(ValueError):
+            replace(plan, interval=timedelta(seconds=11))

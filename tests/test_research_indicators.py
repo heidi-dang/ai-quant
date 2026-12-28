@@ -142,3 +142,13 @@ class IndicatorTests(unittest.TestCase):
                         {"fast_period": True}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(CONFIG, **changes)
+
+    def test_missing_config_or_mismatched_verified_replay(self):
+        series, replay = evidence()
+        with self.assertRaises(IndicatorError):
+            compute_indicators(series, None, CONFIG, decision_at=series.as_of)
+        with self.assertRaises(IndicatorError):
+            compute_indicators(series, replay, None, decision_at=series.as_of)
+        _, shorter_replay = evidence((10, 12, 14))
+        with self.assertRaises(IndicatorError):
+            compute_indicators(series, shorter_replay, CONFIG, decision_at=series.as_of)

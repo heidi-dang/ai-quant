@@ -165,3 +165,17 @@ class ResearchDepthCostTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises((ValueError, TypeError)):
                 replace(PLAN, **changes)
+
+    def test_non_synthetic_scope_and_missing_verified_inputs(self):
+        with self.assertRaises(ValueError):
+            replace(PLAN, instrument=replace(INSTRUMENT, venue="external"))
+        recovery, view = ready()
+        with self.assertRaises(DepthCostError):
+            estimate_buy_depth(None, view, PLAN, cutoff=at(2))
+        with self.assertRaises(DepthCostError):
+            estimate_buy_depth(recovery, view, None, cutoff=at(2))
+        other = BookRecovery(replace(INSTRUMENT, base="OTHER"), POLICY,
+                             epoch=1, started_at=at(0))
+        with self.assertRaises(DepthCostError):
+            estimate_buy_depth(other, view, PLAN, cutoff=at(2))
+        self.assertTrue(estimate().research_only)
