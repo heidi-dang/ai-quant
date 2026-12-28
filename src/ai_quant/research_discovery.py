@@ -17,7 +17,9 @@ from ai_quant.domain import Environment, Scope, utc_time
 from ai_quant.research_trial_control import (
     CandidateSpec,
     EvidencePartition,
+    TrialPlan,
     TrialResult,
+    _trial_matches,
 )
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -268,11 +270,59 @@ def parse_declaration(raw: bytes, *, expected_sha256: str,
     return declaration
 
 
+def _check_trial_plan(declaration: DiscoveryDeclaration, plan: TrialPlan, expected_sha256: str,
+                      checked: datetime) -> None:
+    if type(plan) is not TrialPlan:
+        raise TypeError("Validated trial plan preimage required")
+    _digest(expected_sha256)
+    if (not hmac.compare_digest(plan.sha256, expected_sha256)
+            or plan.scope != declaration.scope
+            or plan.dataset.sha256 != declaration.dataset_sha256
+            or plan.dataset.as_of != declaration.evidence_as_of
+            or plan.protocol_sha256 != declaration.protocol_sha256
+            or plan.candidates != declaration.candidate_specs
+            or not declaration.registered_at <= plan.registered_at <= checked):
+        raise ValueError("Trial plan does not bind the declared scope, dataset, protocol, roster and chronology")
+
+
+def _index_trials(plan: TrialPlan, trials: tuple[TrialResult, ...], checked: datetime) -> dict[str, TrialResult]:
+    if type(trials) is not tuple or len(trials) != len(plan.candidates):
+        raise ValueError("Every declared candidate must have exactly one retained trial")
+    indexed = {}
+    evidence_owners = {}
+    for trial in trials:
+        # Reuse the established chronological trial contract: complete score
+        # evidence must match exact validation membership, protocol and plan
+        # clock, not merely the outer candidate/plan digest strings.
+        _trial_matches(plan, trial, EvidencePartition.DEVELOPMENT)
+        if trial.candidate_id in indexed:
+            raise ValueError("Duplicate trial candidate identity")
+        if trial.observed_at > checked:
+            raise ValueError("Trial evidence is future-dated")
+        if checked - trial.observed_at > _MAX_TRIAL_AGE:
+            raise ValueError("Trial evidence is stale")
+        pins = [trial.evidence_sha256]
+        if trial.scores is not None:
+            pins.extend((trial.scores.sha256, trial.scores.source_sha256))
+        if set(pins).intersection((plan.sha256, plan.development_baseline_sha256, plan.holdout_baseline_sha256)):
+            raise ValueError("Candidate evidence aliases its precommitment or baseline")
+        for pin in pins:
+            if evidence_owners.setdefault(pin, trial.candidate_id) != trial.candidate_id:
+                raise ValueError("Candidate trial evidence is aliased across roster members")
+        indexed[trial.candidate_id] = trial
+    return indexed
+
+
 @dataclass(frozen=True, slots=True)
 class TrialCompleteness:
-    """Non-actionable receipt that every declared candidate has an outcome."""
+    """Non-actionable receipt that every declared candidate has an outcome.
+
+    Completeness means the exact supplied synthetic evidence is internally
+    reconciled, not that an independent source authenticated a real experiment.
+    """
 
     declaration: DiscoveryDeclaration
+    trial_plan: TrialPlan
     scope: Scope
     declaration_sha256: str
     plan_sha256: str
@@ -287,38 +337,18 @@ class TrialCompleteness:
         if type(self.scope) is not Scope or self.scope != self.declaration.scope:
             raise ValueError("Completeness scope differs from its declaration")
         _digest(self.declaration_sha256)
-        _digest(self.plan_sha256)
         object.__setattr__(self, "checked_at", utc_time(self.checked_at))
         if not hmac.compare_digest(self.declaration.sha256, self.declaration_sha256):
             raise ValueError("Completeness declaration digest does not match its preimage")
         if (self.checked_at < self.declaration.registered_at
-                or self.checked_at < self.declaration.evidence_as_of
                 or self.checked_at - self.declaration.evidence_as_of > _MAX_EVIDENCE_AGE):
             raise ValueError("Completeness declaration evidence is future-dated or stale")
-        if (type(self.candidate_ids) is not tuple
-                or type(self.trial_sha256s) is not tuple
-                or type(self.trial_results) is not tuple
-                or len(self.candidate_ids) != len(self.trial_sha256s)
-                or len(self.candidate_ids) != len(self.trial_results)
-                or not 0 < len(self.candidate_ids) <= MAX_CANDIDATES):
-            raise ValueError("Bounded immutable trial completeness evidence required")
-        expected = {
-            item.candidate_id: item.strategy_sha256 for item in self.declaration.candidate_specs
-        }
-        indexed = {}
-        for trial in self.trial_results:
-            if type(trial) is not TrialResult:
-                raise TypeError("Validated immutable trial result required")
-            if (trial.candidate_id not in expected or trial.candidate_id in indexed
-                    or trial.strategy_sha256 != expected[trial.candidate_id]
-                    or trial.plan_sha256 != self.plan_sha256
-                    or trial.partition is not EvidencePartition.DEVELOPMENT
-                    or not self.declaration.registered_at <= trial.observed_at <= self.checked_at
-                    or self.checked_at - trial.observed_at > _MAX_TRIAL_AGE):
-                raise ValueError("Trial receipt does not match complete declaration evidence")
-            indexed[trial.candidate_id] = trial
-        expected_ids = tuple(item.candidate_id for item in self.declaration.candidate_specs)
-        if (self.candidate_ids != expected_ids or set(indexed) != set(expected_ids)
+        _check_trial_plan(self.declaration, self.trial_plan, self.plan_sha256, self.checked_at)
+        indexed = _index_trials(self.trial_plan, self.trial_results, self.checked_at)
+        expected_ids = tuple(item.candidate_id for item in self.trial_plan.candidates)
+        if (type(self.candidate_ids) is not tuple or type(self.trial_sha256s) is not tuple
+                or self.candidate_ids != expected_ids
+                or tuple(trial.candidate_id for trial in self.trial_results) != expected_ids
                 or self.trial_sha256s != tuple(indexed[item].sha256 for item in expected_ids)):
             raise ValueError("Trial receipt digests do not match complete declaration preimage")
 
@@ -351,56 +381,36 @@ def check_trial_completeness(
     declaration: DiscoveryDeclaration,
     trials: tuple[TrialResult, ...],
     *,
+    trial_plan: TrialPlan,
     expected_declaration_sha256: str,
     expected_plan_sha256: str,
     expected_scope: Scope,
     checked_at: datetime,
 ) -> TrialCompleteness:
-    """Verify all candidate outcomes against declaration and plan pins.
+    """Verify all candidate outcomes against actual declaration and plan preimages.
 
-    Failed and no-trade outcomes count as retained trials. This is a pure
-    evidence check; it does not create missing trials or run candidate work.
+    Failed and no-trade outcomes count as retained trials only with distinct
+    receipt identities. Equal numerical scores may be legitimate, but a
+    candidate must not reuse another candidate's or baseline's score evidence.
+    This is a pure check; it does not create or execute missing trials.
     """
     if type(declaration) is not DiscoveryDeclaration:
         raise TypeError("Validated discovery declaration required")
     _digest(expected_declaration_sha256)
-    _digest(expected_plan_sha256)
     if type(expected_scope) is not Scope or expected_scope != declaration.scope:
         raise ValueError("Declaration scope differs from the independent expected scope")
     actual_declaration_sha256 = declaration.sha256
     if not hmac.compare_digest(actual_declaration_sha256, expected_declaration_sha256):
         raise ValueError("Declaration digest differs from its recomputed preimage")
     checked = utc_time(checked_at)
-    if checked < declaration.registered_at:
-        raise ValueError("Completeness check predates declaration registration")
-    if (checked < declaration.evidence_as_of
-            or checked - declaration.evidence_as_of > _MAX_EVIDENCE_AGE):
+    if checked < declaration.registered_at or checked - declaration.evidence_as_of > _MAX_EVIDENCE_AGE:
         raise ValueError("Declaration evidence is future-dated or stale at completeness check")
-    if type(trials) is not tuple or len(trials) != len(declaration.candidates):
-        raise ValueError("Every declared candidate must have exactly one retained trial")
-    expected_candidates = {
-        item.candidate_id: item.strategy_sha256 for item in declaration.candidate_specs
-    }
-    indexed: dict[str, TrialResult] = {}
-    for trial in trials:
-        if type(trial) is not TrialResult:
-            raise TypeError("Validated immutable trial result required")
-        if (trial.candidate_id not in expected_candidates
-                or trial.candidate_id in indexed
-                or trial.strategy_sha256 != expected_candidates[trial.candidate_id]
-                or trial.plan_sha256 != expected_plan_sha256
-                or trial.partition is not EvidencePartition.DEVELOPMENT):
-            raise ValueError("Trial identity or digest pin differs from declaration")
-        if not declaration.registered_at <= trial.observed_at <= checked:
-            raise ValueError("Trial evidence is future-dated or predates pre-registration")
-        if checked - trial.observed_at > _MAX_TRIAL_AGE:
-            raise ValueError("Trial evidence is stale")
-        indexed[trial.candidate_id] = trial
-    candidate_ids = tuple(item.candidate_id for item in declaration.candidate_specs)
-    if set(indexed) != set(candidate_ids):
-        raise ValueError("Declared trial roster is incomplete")
+    _check_trial_plan(declaration, trial_plan, expected_plan_sha256, checked)
+    indexed = _index_trials(trial_plan, trials, checked)
+    candidate_ids = tuple(item.candidate_id for item in trial_plan.candidates)
     return TrialCompleteness(
         declaration,
+        trial_plan,
         expected_scope,
         actual_declaration_sha256,
         expected_plan_sha256,

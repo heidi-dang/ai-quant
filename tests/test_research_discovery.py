@@ -1,11 +1,14 @@
 """WP84 pure, bounded synthetic strategy declaration regression fixtures."""
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
+from decimal import Decimal
 import json
 import unittest
 
 from ai_quant.domain import Environment, Scope
+from ai_quant.contracts import canonical_hash
+from tests import test_research_validation as validation
 from ai_quant.research_discovery import (
     MAX_CANDIDATES,
     CandidateTemplate,
@@ -15,14 +18,15 @@ from ai_quant.research_discovery import (
     create_declaration,
     parse_declaration,
 )
-from ai_quant.research_trial_control import EvidencePartition, TrialResult, TrialStatus
+from ai_quant.research_trial_control import (EvidencePartition, SampleScore, ScoreEvidence,
+                                              TrialPlan, TrialResult, TrialStatus)
 
 
-T = datetime(2026, 12, 1, tzinfo=timezone.utc)
+T = validation.at(42)+timedelta(seconds=1)
 SCOPE = Scope("fixture-history", Environment.HISTORICAL)
-DATASET = "a" * 64
+DATASET = validation.fixture().sha256
 PROTOCOL = "b" * 64
-PLAN = "c" * 64
+
 
 
 def declaration(**changes):
@@ -31,11 +35,30 @@ def declaration(**changes):
         dataset_sha256=DATASET,
         protocol_sha256=PROTOCOL,
         registered_at=T,
-        evidence_as_of=T - timedelta(days=1),
+        evidence_as_of=validation.fixture().as_of,
         families=(TemplateFamily.MOMENTUM, TemplateFamily.MEAN_REVERSION),
     )
     values.update(changes)
     return create_declaration(**values)
+
+
+
+def trial_plan(item=None):
+    item=declaration() if item is None else item
+    dataset=validation.fixture()
+    experiment=validation.plan(dataset)
+    split=validation.qualify(dataset,experiment)
+    baselines = tuple(ScoreEvidence(dataset.sha256, item.protocol_sha256, partition,
+        tuple(SampleScore(identity, Decimal("0")) for identity in identities),
+        item.registered_at, canonical_hash({"fixture_baseline": partition.value}))
+        for partition, identities in ((EvidencePartition.DEVELOPMENT, split.validation_ids),
+                                      (EvidencePartition.HOLDOUT, split.holdout_ids)))
+    return TrialPlan(item.scope, dataset, experiment, split, item.candidate_specs, item.protocol_sha256,
+                     baselines[0].sha256, baselines[1].sha256, Decimal("0.1"), Decimal("1"), 1,
+                     item.registered_at)
+
+
+PLAN=trial_plan().sha256
 
 
 def result(item, *, observed_at=T + timedelta(minutes=1), plan_sha256=PLAN):
@@ -47,7 +70,7 @@ def result(item, *, observed_at=T + timedelta(minutes=1), plan_sha256=PLAN):
         EvidencePartition.DEVELOPMENT,
         None,
         observed_at,
-        "d" * 64,
+        canonical_hash({"fixture_trial":item.candidate_id}),
     )
 
 
@@ -152,6 +175,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
         receipt = check_trial_completeness(
             item,
             trials,
+            trial_plan=trial_plan(item),
             expected_declaration_sha256=item.sha256,
             expected_plan_sha256=PLAN,
             expected_scope=SCOPE,
@@ -165,6 +189,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
         self.assertEqual(receipt.sha256, check_trial_completeness(
             item,
             trials,
+            trial_plan=trial_plan(item),
             expected_declaration_sha256=item.sha256,
             expected_plan_sha256=PLAN,
             expected_scope=SCOPE,
@@ -183,6 +208,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
                 check_trial_completeness(
                     item,
                     invalid,
+                    trial_plan=trial_plan(item),
                     expected_declaration_sha256=item.sha256,
                     expected_plan_sha256=PLAN,
                     expected_scope=SCOPE,
@@ -192,6 +218,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
             check_trial_completeness(
                 item,
                 trials,
+                trial_plan=trial_plan(item),
                 expected_declaration_sha256=item.sha256,
                 expected_plan_sha256=PLAN,
                 expected_scope=Scope("other-sleeve", Environment.HISTORICAL),
@@ -201,6 +228,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
             check_trial_completeness(
                 item,
                 trials,
+                trial_plan=trial_plan(item),
                 expected_declaration_sha256="f" * 64,
                 expected_plan_sha256=PLAN,
                 expected_scope=SCOPE,
@@ -221,6 +249,7 @@ class ResearchDiscoveryTests(unittest.TestCase):
                 check_trial_completeness(
                     item,
                     (first, *complete[1:]),
+                    trial_plan=trial_plan(item),
                     expected_declaration_sha256=item.sha256,
                     expected_plan_sha256=PLAN,
                     expected_scope=SCOPE,
