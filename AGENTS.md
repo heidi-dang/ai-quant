@@ -81,7 +81,7 @@ At a minimum, test relevant boundary values, malformed inputs, scope mismatches,
 
 Measure performance only after correctness is established. Record workload, repetitions, units and correctness criteria. Distinguish a local fixture, actual integration, CI result and release qualification.
 
-Update `docs/IMPLEMENTATION_STATUS.md` with measured evidence and actual unresolved limitations. Mark a work package or release gate complete only when every applicable acceptance criterion is verified. Do not count documentation, read-only research, scaffolding or proposed checks as accepted implementation.
+Update `docs/IMPLEMENTATION_STATUS.md` and the [roadmap acceptance register](docs/ROADMAP_ACCEPTANCE.md) with measured evidence and actual unresolved limitations. Keep one row per original package and gate; accepted means only the exact named scope, supported by a reproducible source candidate and measured receipt. A subsequent change that affects an accepted invariant must rerun its qualification. Mark a work package or release gate complete only when every applicable acceptance criterion is verified. Do not count documentation, read-only research, scaffolding or proposed checks as accepted implementation.
 
 ## 7. Git and integration
 

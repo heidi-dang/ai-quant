@@ -77,12 +77,15 @@ jobs:
           echo "PG_BINDIR=$bin" >> "$GITHUB_ENV"
           echo "PG_SHAREDIR=$share" >> "$GITHUB_ENV"
           echo "PG_TEST_PSQL=$bin/psql" >> "$GITHUB_ENV"
-      - name: Verify isolated ledger, event, authority and position migrations with restart recovery
-        run: bash scripts/test_paper_positions.sh
+          echo "PG_CLIENT_BINDIR=$bin" >> "$GITHUB_ENV"
+      - name: Verify isolated ledger, event, authority, position and risk snapshot migrations with restart recovery
+        run: bash scripts/test_paper_risk_snapshot.sh
       - name: Verify research isolation and database privilege boundaries
         run: python scripts/check_paper_isolation.py --require-kernel --postgres
       - name: Verify SCRAM-authenticated paper authority roles
         run: python scripts/check_paper_role_auth.py --postgres
+      - name: Verify isolated logical backup and fenced recovery
+        run: python scripts/check_paper_backup_restore.py --postgres
       - name: Verify hash-locked driver, paper transaction and G11 concurrency (Python 3.12)
         env:
           AI_QUANT_REQUIRE_G11: "1"

@@ -14,6 +14,9 @@ from ai_quant.paper_authorized import consume_authorized_fixture
 from ai_quant.paper_workflow import FixtureRequest, _admit, candidate_intent_wire
 from ai_quant.paper_event_replay import encode_event, replay_order
 from ai_quant.paper_lifecycle import FillEvent, FinalizeEvent
+from ai_quant.paper_recovery import RecoveryIntent, RecoveryEvent, RecoveryKind, RecoveryStatus
+from ai_quant.paper_recovery_store import PaperRecoveryFixtureStore
+from ai_quant.event_wire import serialize_event_wire
 
 D = Decimal
 ROOT = os.environ.get("AI_QUANT_DRIVER_TEST_ROOT")
@@ -32,13 +35,14 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
             conn.execute("CREATE DATABASE ai_quant_paper_authority_fixture")
         with cls.connect() as conn:
             root = Path(__file__).resolve().parents[2] / "database/migrations"
-            for path in sorted(root.glob("000[1-9]_*.sql")):
+            for path in sorted(root.glob("[0-9][0-9][0-9][0-9]_*.sql")):
                 conn.execute(path.read_text())
             for suffix, role in (
                 ("admin", "ai_quant_paper_mandate_admin"),
                 ("authorizer", "ai_quant_paper_authorizer"),
                 ("admitter", "ai_quant_paper_admitter"),
                 ("recorder", "ai_quant_paper_position_recorder"),
+                ("recovery", "ai_quant_paper_recovery_recorder"),
             ):
                 login = "paper_authorized_" + suffix + "_fixture"
                 conn.execute(f"CREATE ROLE {login} LOGIN NOINHERIT")
@@ -171,3 +175,81 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
                                  "FROM paper_ledger.balances WHERE sleeve_id=%s",(scope.sleeve,)).fetchone()
         self.assertEqual(before, after)
         self.assertEqual(after,(D("961.5"),D("0"),D("38.5")))
+
+    def test_durable_lost_ack_recovery_keeps_cash_until_independent_settlement(self):
+        req = self.fixture()
+        epoch = self.activate(req)
+        auth = str(uuid4())
+        self.assertTrue(self.authorize(req, auth, epoch))
+        self.assertTrue(self.consume(req, auth, epoch).created)
+        admission = _admit(req)
+        scope = req.proposal.scope
+        intent = RecoveryIntent(admission.intent, req.instrument, str(uuid4()))
+        def control(seq, kind, *, wire=None, proof=None):
+            return RecoveryEvent(str(uuid4()),scope,req.order_id,intent.intent_digest,seq,
+                       req.admission_at+timedelta(seconds=seq),kind,wire,proof)
+        attempt = control(1, RecoveryKind.ATTEMPT_RECORDED)
+        lost = control(2, RecoveryKind.ACK_LOST)
+        disconnected = control(3, RecoveryKind.DISCONNECTED)
+        def balances():
+            with self.connect() as conn:
+                return conn.execute("SELECT available_cash_aud,reserved_cash_aud,consumed_cash_aud "
+                    "FROM paper_ledger.balances WHERE sleeve_id=%s",(scope.sleeve,)).fetchone()
+        with self.connect("paper_authorized_recovery_fixture") as conn:
+            conn.execute("SET ROLE ai_quant_paper_recovery_recorder")
+            store = PaperRecoveryFixtureStore(conn)
+            for item in (attempt,lost,disconnected):
+                self.assertTrue(store.record(req,intent,item))
+            self.assertFalse(store.record(req,intent,lost))
+            self.assertEqual(store.recover(req,intent).status, RecoveryStatus.UNKNOWN)
+        self.assertEqual(balances(),(D("959"),D("41"),D("0")))
+        with self.connect() as conn:
+            conn.execute("SET ROLE ai_quant_paper_risk_reader")
+            complete = conn.execute("SELECT complete FROM paper_ledger.read_risk_state('paper',%s)",
+                                    (scope.sleeve,)).fetchone()[0]
+            self.assertFalse(complete)
+        # A fresh independent candidate is within the simple group/cash caps,
+        # but cannot be admitted while the prior control journal is unresolved.
+        second = replace(req, order_id=str(uuid4()), proposal=replace(req.proposal,
+                    proposal_id="next-proposal", quantity=D("1")),
+                    snapshot=replace(req.snapshot, available_cash_aud=D("959"),
+                                     committed_capital_aud=D("41"),open_planned_risk_aud=D("5")))
+        another = str(uuid4())
+        self.assertTrue(self.authorize(second,another,epoch))
+        with self.assertRaises(self.psycopg.Error):
+            self.consume(second,another,epoch)
+        with self.connect("paper_authorized_recovery_fixture") as conn:
+            conn.execute("SET ROLE ai_quant_paper_recovery_recorder")
+            store=PaperRecoveryFixtureStore(conn)
+            state=store.recover(req,intent)
+            self.assertEqual(state.status,RecoveryStatus.UNKNOWN)
+            self.assertFalse(state.can_resubmit)
+            self.assertEqual(state.retained_commitment_aud,D("41"))
+            self.assertTrue(store.record(req,intent,control(4,RecoveryKind.RECONNECTED)))
+            with self.assertRaises(ValueError):
+                store.record(req,intent,control(5,RecoveryKind.ATTEMPT_RECORDED))
+            fill=FillEvent(str(uuid4()),scope,req.order_id,1,
+                req.admission_at+timedelta(seconds=5),"late-fill",D("2"),D("19"),D("0.5"))
+            final=FinalizeEvent(str(uuid4()),scope,req.order_id,2,
+                req.admission_at+timedelta(seconds=6),D("2"),D("0.5"),D("38.5"))
+            pairs=tuple(encode_event(x,observed_at=x.occurred_at) for x in (fill,final))
+            for seq,pair in enumerate(pairs,5):
+                self.assertTrue(store.record(req,intent,control(seq,RecoveryKind.WIRE_OBSERVED,
+                                                                wire=serialize_event_wire(*pair))))
+            self.assertEqual(store.recover(req,intent).retained_commitment_aud,D("41"))
+            proof=replay_order(admission.intent,pairs,instrument=req.instrument).settlement
+            confirmed=control(7,RecoveryKind.RECONCILIATION_CONFIRMED,proof=proof)
+            self.assertTrue(store.record(req,intent,confirmed))
+            self.assertFalse(store.record(req,intent,confirmed))
+        with self.connect("paper_authorized_recovery_fixture") as conn:
+            conn.execute("SET ROLE ai_quant_paper_recovery_recorder")
+            state=PaperRecoveryFixtureStore(conn).recover(req,intent)
+            self.assertEqual(state.status, RecoveryStatus.RECONCILED)
+            self.assertEqual(state.releasable_aud,D("2.5"))
+            self.assertEqual(len(state.journal),7)
+            with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT paper_ledger.settle('paper',%s,%s,%s,%s,'filled',38,0.5)",
+                             (scope.sleeve,req.order_id,proof.settlement_event_id,"a"*64))
+        # The control journal is evidence, not the independently owned cash ledger.
+        self.assertEqual(balances(),(D("959"),D("41"),D("0")))
+        self.assertEqual(self.count(req),1)
