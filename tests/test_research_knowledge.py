@@ -504,3 +504,234 @@ class ResearchKnowledgeTests(unittest.TestCase):
         mismatch = inspect(registry, values, expected_source_sha256="0" * 64)
         self.assertEqual(mismatch.state, KnowledgeState.ABSTAIN)
         self.assertIn(KnowledgeReason.PIN_MISMATCH, mismatch.reasons)
+
+    def test_malformed_typed_evidence_and_registry_shapes_are_rejected(self):
+        with self.assertRaises(TypeError):
+            replace(PROVENANCE, origin="synthetic")
+        for changes in (
+            {"purpose": "research"},
+            {"credibility": "verified"},
+            {"scope": Scope("research-fixture", Environment.PAPER)},
+        ):
+            with self.subTest(changes=changes), self.assertRaises((TypeError, ValueError)):
+                source(**changes)
+
+        with self.assertRaises(TypeError):
+            KnowledgeEntry("not a validated source", REGISTERED)
+        with self.assertRaises(TypeError):
+            KnowledgeDisposition(
+                "fixture-source-1", 1, source().sha256,
+                DispositionKind.REVOKED, "retracted", REGISTERED,
+            )
+
+        entry = KnowledgeEntry(source(), REGISTERED)
+        for entries, dispositions in (
+            ([], ()),
+            (("not an entry",), ()),
+            ((entry,), ("not a disposition",)),
+        ):
+            with self.subTest(entries=entries, dispositions=dispositions):
+                with self.assertRaises(KnowledgeRegistryError):
+                    KnowledgeRegistry(entries=entries, dispositions=dispositions)
+
+        # Source records individually fit the bound; the combined snapshot does not.
+        oversized_entries = tuple(
+            KnowledgeEntry(
+                source(
+                    source_id=f"fixture-large-{index}",
+                    content=b"x" * (64 * 1024),
+                    content_sha256=sha256(b"x" * (64 * 1024)).hexdigest(),
+                ),
+                REGISTERED,
+            )
+            for index in range(129)
+        )
+        with self.assertRaises(KnowledgeRegistryError):
+            KnowledgeRegistry(entries=oversized_entries)
+
+    def test_registry_rejects_broken_initial_lineage_and_revision_invariants(self):
+        first_source = source()
+        first_entry = KnowledgeEntry(first_source, REGISTERED)
+        with self.assertRaises(KnowledgeRegistryError):
+            KnowledgeRegistry(entries=(
+                KnowledgeEntry(
+                    source(version=2, predecessor_sha256="c" * 64), REGISTERED,
+                ),
+            ))
+
+        external = KnowledgeProvenance(
+            "real-publisher", "real-author", "real-doc-1",
+            PUBLISHED, OBSERVED, SourceOrigin.EXTERNAL,
+        )
+        external_source = source(
+            source_id="external-source", provenance=external,
+        )
+        with self.assertRaises(KnowledgeRegistryError):
+            KnowledgeRegistry(entries=(
+                KnowledgeEntry(external_source, REGISTERED),
+            ))
+
+        later_entry = KnowledgeEntry(
+            source(source_id="fixture-later"), REGISTERED + timedelta(seconds=2)
+        )
+        earlier_entry = KnowledgeEntry(
+            source(source_id="fixture-earlier"), REGISTERED + timedelta(seconds=1)
+        )
+        with self.assertRaises(KnowledgeRegistryError):
+            KnowledgeRegistry(entries=(later_entry, earlier_entry))
+
+        changed_provenance = (
+            replace(PROVENANCE, organization="fixture-other-publisher"),
+            replace(PROVENANCE, observed_at=PUBLISHED + timedelta(hours=1)),
+        )
+        invalid_revisions = (
+            source(
+                version=2, predecessor_sha256=first_source.sha256,
+                scope=Scope("different-fixture", Environment.HISTORICAL),
+            ),
+            source(
+                version=2, predecessor_sha256=first_source.sha256,
+                purpose=KnowledgePurpose.EDUCATION,
+            ),
+            source(
+                version=2, predecessor_sha256=first_source.sha256,
+                provenance=changed_provenance[0],
+            ),
+            source(
+                version=2, predecessor_sha256=first_source.sha256,
+                provenance=changed_provenance[1],
+            ),
+            source(
+                version=2, predecessor_sha256=first_source.sha256,
+                reviewed_at=OBSERVED + timedelta(hours=1),
+            ),
+        )
+        for revised_source in invalid_revisions:
+            with self.subTest(revised_source=revised_source):
+                revised_entry = KnowledgeEntry(
+                    revised_source, REGISTERED + timedelta(seconds=1)
+                )
+                with self.assertRaises(KnowledgeRegistryError):
+                    KnowledgeRegistry(entries=(first_entry, revised_entry))
+
+        disposition = KnowledgeDisposition(
+            first_source.source_id, 1, first_source.sha256,
+            DispositionKind.QUARANTINED, DispositionReason.CONTRADICTED,
+            REGISTERED + timedelta(seconds=1),
+        )
+        valid_second = source(
+            version=2, predecessor_sha256=first_source.sha256,
+        )
+        later_revision = KnowledgeEntry(
+            valid_second, REGISTERED + timedelta(seconds=2)
+        )
+        with self.assertRaises(KnowledgeRegistryError):
+            KnowledgeRegistry(
+                entries=(first_entry, later_revision),
+                dispositions=(disposition,),
+            )
+
+    def test_disposition_digest_clock_and_quarantine_are_pinned(self):
+        values = material()
+        registry = register(**values)
+        with self.assertRaises(KnowledgeRegistryError):
+            quarantine_source(
+                registry,
+                source_id=values["source"].source_id,
+                version=1,
+                expected_source_sha256="0" * 64,
+                reason=DispositionReason.CONTRADICTED,
+                now=REGISTERED + timedelta(seconds=1),
+            )
+        quarantined = quarantine_source(
+            registry,
+            source_id=values["source"].source_id,
+            version=1,
+            expected_source_sha256=values["source"].sha256,
+            reason=DispositionReason.CONTRADICTED,
+            now=REGISTERED + timedelta(seconds=1),
+        )
+        self.assertEqual(
+            quarantine_source(
+                quarantined,
+                source_id=values["source"].source_id,
+                version=1,
+                expected_source_sha256=values["source"].sha256,
+                reason=DispositionReason.CONTRADICTED,
+                now=REGISTERED + timedelta(seconds=2),
+            ),
+            quarantined,
+        )
+        with self.assertRaises(KnowledgeRegistryError):
+            revoke_source(
+                quarantined,
+                source_id=values["source"].source_id,
+                version=1,
+                expected_source_sha256=values["source"].sha256,
+                reason=DispositionReason.RETRACTED,
+                now=REGISTERED + timedelta(seconds=2),
+            )
+        assessment = inspect(
+            quarantined, values, now=REGISTERED + timedelta(seconds=1)
+        )
+        self.assertEqual(assessment.state, KnowledgeState.QUARANTINED)
+        self.assertIn(KnowledgeReason.SOURCE_QUARANTINED, assessment.reasons)
+        with self.assertRaises(KnowledgeRegistryError):
+            revoke_source(
+                registry,
+                source_id=values["source"].source_id,
+                version=1,
+                expected_source_sha256=values["source"].sha256,
+                reason=DispositionReason.RETRACTED,
+                now=REGISTERED - timedelta(microseconds=1),
+            )
+
+    def test_public_operations_reject_untyped_records_and_regressed_clocks(self):
+        values = material()
+        registry = register(**values)
+        with self.assertRaises(TypeError):
+            register_source(
+                "not a registry",
+                source=values["source"],
+                expected_source_sha256=values["source"].sha256,
+                now=REGISTERED,
+            )
+        with self.assertRaises(TypeError):
+            register_source(
+                registry,
+                source="not a source",
+                expected_source_sha256=values["source"].sha256,
+                now=REGISTERED,
+            )
+        with self.assertRaises(KnowledgeRegistryError):
+            register_source(
+                registry,
+                source=values["source"],
+                expected_source_sha256=values["source"].sha256,
+                now=REGISTERED - timedelta(microseconds=1),
+            )
+        with self.assertRaises(TypeError):
+            revise_source(
+                registry,
+                source="not a source",
+                expected_source_sha256=values["source"].sha256,
+                now=REGISTERED,
+            )
+        with self.assertRaises(TypeError):
+            assess_source(
+                "not a registry",
+                source_id=values["source"].source_id,
+                version=1,
+                purpose=KnowledgePurpose.RESEARCH,
+                expected_source_sha256=values["source"].sha256,
+                now=REGISTERED,
+            )
+        with self.assertRaises(TypeError):
+            revoke_source(
+                registry,
+                source_id=values["source"].source_id,
+                version=1,
+                expected_source_sha256=values["source"].sha256,
+                reason="retracted",
+                now=REGISTERED + timedelta(seconds=1),
+            )
