@@ -125,3 +125,24 @@ class PaperRiskTests(unittest.TestCase):
                         {"symbol": "FIXTURE/USD"}, {"quantity": 1.5}):
             with self.subTest(changes=changes), self.assertRaises((ValueError, TypeError)):
                 proposal(**changes)
+
+    def test_transitive_groups_cannot_split_related_exposure(self):
+        book = PaperReservationBook(snapshot(equity_aud=D("1000"), available_cash_aud=D("1000")), MANDATE)
+        def entry(identifier, group, symbol, quantity="0.2"):
+            return proposal(proposal_id=identifier, position_group_id=group, symbol=symbol,
+                            quantity=D(quantity), stop_price_aud=D("99"), cost_buffer_aud=D("0.1"))
+        for candidate in (entry("a", "group-a", "A/AUD"), entry("b", "group-b", "B/AUD"),
+                          entry("bridge", "group-a", "B/AUD")):
+            self.assertTrue(book.reserve(candidate, NOW).allowed)
+        result = book.reserve(entry("split", "group-b", "A/AUD", "0.5"), NOW)
+        self.assertIn(Reason.NOTIONAL_LIMIT, result.reasons)
+
+    def test_clock_regression_latches_new_reservations_closed(self):
+        book = PaperReservationBook(snapshot(), MANDATE)
+        self.assertTrue(book.reserve(proposal(), NOW).allowed)
+        self.assertFalse(book.reserve(proposal(proposal_id="late"), NOW+timedelta(seconds=61)).allowed)
+        denied = book.reserve(proposal(proposal_id="backwards"), NOW+timedelta(seconds=1))
+        self.assertIn(Reason.CLOCK_REGRESSION, denied.reasons)
+        fresh = proposal(proposal_id="fresh", observed_at=NOW+timedelta(seconds=61),
+                         expires_at=NOW+timedelta(seconds=120))
+        self.assertIn(Reason.CLOCK_REGRESSION, book.reserve(fresh, NOW+timedelta(seconds=61)).reasons)

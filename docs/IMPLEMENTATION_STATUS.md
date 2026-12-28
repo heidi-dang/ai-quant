@@ -10,12 +10,12 @@ The final product target is market-connected: authorized real market data, valid
 
 | Work package | Status | Evidence |
 | --- | --- | --- |
-| WP01 Immutable upstream baselines | Pending | Upstream dependency pins and licences remain to be qualified. |
-| WP02 Licences and data rights | Pending | No third-party code or market datasets are included. |
+| WP01 Immutable upstream baselines | In development | Candidate source commits, manifests and checksums recorded; isolated PostgreSQL package verified. |
+| WP02 Licences and data rights | In development | Source licence inventory and synthetic dataset rights checks; no external data rights qualified. |
 | WP03 Dependency compatibility | In development | Standard-library-only Python core; CI on 3.12 and 3.13. |
 | WP05 Repository architecture | In development | Initial modular structure and isolated domain contracts. |
-| WP07 Domain schema | In development | Exact decimal inputs, UTC timestamps, explicit scope and four validated mandate values. |
-| WP08 CI harness | In development | 22 offline tests pass on Python 3.12.3 (local host). |
+| WP07 Domain schema | In development | Exact values, UTC scope, versioned event envelopes and AUD spot instrument contracts. |
+| WP08 CI harness | In development | 85 offline tests and 13 isolated PostgreSQL tests pass locally; CI gates configured. |
 
 ## Initial paper-risk reference
 
@@ -25,7 +25,24 @@ The policy ceilings of 10% notional, 1% planned loss and 3% aggregate planned ri
 
 Local verification: 22 tests pass, including malformed financial values, stale/future observations, environment isolation, capital and cash limits, duplicate identifiers, concurrency and exact arithmetic. Python compilation passed. The reservation book is transient, has no fills or releases, does not identify existing instrument positions, and is not a durable authoritative ledger. It cannot authorize an exchange order.
 
-Next implementation slice: event and instrument contracts, durable PostgreSQL ledger migrations and atomic transactions, followed by explicit fixture replay and recovery. Dependency and data-rights qualification remain open.
+## Parallel sprint 01
+
+Six isolated workstreams produced the following integrated development slices. See [the parallel programme](PARALLEL_DEVELOPMENT.md) for sequencing and [dependency qualification](DEPENDENCY_QUALIFICATION.md) for candidate source versions, licence and actual host evidence.
+
+| Area | Implemented evidence | Remaining limitation |
+| --- | --- | --- |
+| Domain contracts | Versioned event envelope, deterministic canonical hashing, strict UTC and exact AUD spot instrument metadata | Persistent identity/sequence, FX, authenticated provenance |
+| Paper risk | Exact decimal arithmetic, linked position-group exposure, clock-regression latch, 15 adversarial methods | Durable risk authority and qualified external snapshots |
+| PostgreSQL reservation | Atomic paper-only reservation migration with independent cash/capital limits, duplicate/rollback checks, immutable audit | Full balanced accounting, release, fills, reconciliation and independent role authorization |
+| Market replay | Synthetic trades, sequence integrity, stale/future rejection, deterministic replay receipt | Live market adapters, book recovery, durable collection and actual market-data rights |
+| Dataset manifest | Sorted immutable content/checksum metadata, explicit synthetic rights and retention, safe file reads | Authoritative rights registry, durable publication and revocation/retraction |
+| Paper lifecycle | Exact synthetic fill and fee accounting, duplicate detection, partial/full/cancellation transitions | Integration with durable reservations, reconciliation and accounting |
+
+Integrated local verification on Python 3.12.3: **98 tests discovered; 85 offline tests passed, 13 PostgreSQL integration tests separately passed against a privately extracted, checksum-verified PostgreSQL 16.16 server.** The isolated database was stopped and restarted; committed reservation/balance snapshots matched. No system database was installed or modified. All four initially failing adversarial regressions passed after the causal fixes; the test suite covers a seeded 1,000-case exact-arithmetic oracle and concurrent overspend attempts. Compilation and diff-integrity checks passed.
+
+Run the offline suite using the README command. Run the PostgreSQL integration fixture with `bash scripts/test_paper_postgres.sh` on an approved non-root host with PostgreSQL 16 server/client binaries, or set `PG_BINDIR`, `PG_SHAREDIR` and `PG_TEST_PSQL` to an isolated verified extraction. It uses a private Unix socket and no network listener, shuts down its own cluster and retains diagnostic evidence.
+
+Next implementation slice: connect these individually tested modules into one durable end-to-end paper transaction, including exactly-once events and a balanced ledger, safe release after confirmed terminal evidence, and recovery from failure between state transitions. Complete dependency and data-rights qualification before real-market collection.
 
 No complete work package or release gate has yet been independently accepted. The production adversarial fixture catalogue has not been executed.
 
