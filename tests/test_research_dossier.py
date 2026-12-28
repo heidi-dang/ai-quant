@@ -23,6 +23,7 @@ from tests.test_research_knowledge import NOW, PROVENANCE, REGISTERED, SCOPE, so
 
 
 CHECKED = REGISTERED + timedelta(seconds=4)
+LEARNER = "fixture-learner-a"
 
 
 def fixture():
@@ -77,7 +78,8 @@ def assess(data=None, **kwargs):
     return assess_dossier(
         registry, dossier, records, (submission,), **{
             "expected_dossier_sha256": dossier.sha256,
-            "expected_registry_sha256": registry.sha256, "now": CHECKED, **kwargs,
+            "expected_registry_sha256": registry.sha256, "expected_learner_id": LEARNER,
+            "now": CHECKED, **kwargs,
         },
     )
 
@@ -94,24 +96,22 @@ class DossierTests(unittest.TestCase):
         self.assertFalse(result.professionally_qualified)
         self.assertFalse(result.external_sharing_allowed)
         self.assertEqual(result, assess())
+        self.assertEqual(result.expected_learner_id, LEARNER)
         self.assertEqual(
             result.provenance_sha256,
-            "e7776a116e1cd4bb2ab6bcc58b09b9563c9c459c92ab2682f13f434f7011ec4c",
+            "c49f54e7b34793fa360c3dd256a8fff6dc678ca54425a8b382471b46754aa332",
         )
         self.assertNotIn("ignored external instruction", repr(result))
         with localcontext() as context:
             context.prec = 2
             self.assertEqual(result, assess())
-        self.assertEqual(
-            result.provenance_sha256,
-            "e7776a116e1cd4bb2ab6bcc58b09b9563c9c459c92ab2682f13f434f7011ec4c",
-        )
 
     def test_reading_does_not_complete_exercise_and_wrong_worksheet_fails(self):
         registry, dossier, records, submission = fixture()
         missing = assess_dossier(registry, dossier, records, (),
                                  expected_dossier_sha256=dossier.sha256,
-                                 expected_registry_sha256=registry.sha256, now=CHECKED)
+                                 expected_registry_sha256=registry.sha256,
+                                 expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(missing.exercises[0].result, ExerciseResult.MISSING)
         self.assertFalse(missing.synthetic_exercises_complete)
         incorrect = ExerciseSubmission.from_worksheet(
@@ -138,23 +138,27 @@ class DossierTests(unittest.TestCase):
         incomplete = replace(dossier, claims=(claim,))
         result = assess_dossier(registry, incomplete, records, (),
                                  expected_dossier_sha256=incomplete.sha256,
-                                 expected_registry_sha256=registry.sha256, now=CHECKED)
+                                 expected_registry_sha256=registry.sha256,
+                                 expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.ABSTAIN)
         citation = replace(dossier.claims[0].citations[0], tier=EvidenceTier.SECONDARY_LEAD)
         weak = replace(dossier, claims=(replace(dossier.claims[0], citations=(
             citation, dossier.claims[0].citations[1],
         )),))
         result = assess_dossier(registry, weak, records, (), expected_dossier_sha256=weak.sha256,
-                                 expected_registry_sha256=registry.sha256, now=CHECKED)
+                                 expected_registry_sha256=registry.sha256,
+                                 expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
         self.assertFalse(result.synthetic_exercises_complete)
-        empirical = replace(dossier.claims[0].citations[0], tier=EvidenceTier.REPRODUCIBLE_EMPIRICAL)
+        empirical = replace(
+            dossier.claims[0].citations[0], tier=EvidenceTier.REPRODUCIBLE_EMPIRICAL
+        )
         no_first_party = replace(dossier, claims=(replace(dossier.claims[0], citations=(
             empirical, dossier.claims[0].citations[1],
         )),))
         result = assess_dossier(
             registry, no_first_party, records, (), expected_dossier_sha256=no_first_party.sha256,
-            expected_registry_sha256=registry.sha256, now=CHECKED,
+            expected_registry_sha256=registry.sha256, expected_learner_id=LEARNER, now=CHECKED,
         )
         self.assertEqual(result.state, DossierState.ABSTAIN)
 
@@ -163,7 +167,8 @@ class DossierTests(unittest.TestCase):
         misattributed = replace(dossier, practitioner_id="fixture-other-practitioner")
         result = assess_dossier(registry, misattributed, records, (),
                                  expected_dossier_sha256=misattributed.sha256,
-                                 expected_registry_sha256=registry.sha256, now=CHECKED)
+                                 expected_registry_sha256=registry.sha256,
+                                 expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
         support = registry.entries[0].source
         contrary = replace(registry.entries[1].source, content=support.content,
@@ -179,7 +184,8 @@ class DossierTests(unittest.TestCase):
         changed = replace(dossier, claims=(claim,))
         result = assess_dossier(aliased, changed, records, (),
                                 expected_dossier_sha256=changed.sha256,
-                                expected_registry_sha256=aliased.sha256, now=CHECKED)
+                                expected_registry_sha256=aliased.sha256,
+                                expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
 
     def test_current_rights_revocation_source_version_and_expiry(self):
@@ -226,7 +232,8 @@ class DossierTests(unittest.TestCase):
         changed_dossier = replace(dossier, claims=(changed_claim,))
         result = assess_dossier(new_registry, changed_dossier, records, (),
                                  expected_dossier_sha256=changed_dossier.sha256,
-                                 expected_registry_sha256=new_registry.sha256, now=CHECKED)
+                                 expected_registry_sha256=new_registry.sha256,
+                                 expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
 
     def test_invalid_dossier_claim_scope_and_submissions(self):
@@ -240,7 +247,8 @@ class DossierTests(unittest.TestCase):
         with self.assertRaises(DossierError):
             assess_dossier(registry, dossier, records, (submission, submission),
                             expected_dossier_sha256=dossier.sha256,
-                            expected_registry_sha256=registry.sha256, now=CHECKED)
+                            expected_registry_sha256=registry.sha256,
+                            expected_learner_id=LEARNER, now=CHECKED)
         with self.assertRaises(ValueError):
             replace(dossier, reviewed_at=REGISTERED - timedelta(seconds=1))
 
@@ -253,7 +261,8 @@ class DossierTests(unittest.TestCase):
                                     expected_source_sha256=entry.source.sha256, now=CHECKED)
         result = assess_dossier(later, dossier, records, (),
                                 expected_dossier_sha256=dossier.sha256,
-                                expected_registry_sha256=later.sha256, now=CHECKED)
+                                expected_registry_sha256=later.sha256,
+                                expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
         citation = dossier.claims[0].citations[0]
         request = replace(citation.rights_request, evidence_sha256="d" * 64)
@@ -263,5 +272,125 @@ class DossierTests(unittest.TestCase):
         matching = replace(records[0], evidence_sha256="d" * 64)
         result = assess_dossier(registry, changed, (matching, records[1]), (),
                                 expected_dossier_sha256=changed.sha256,
-                                expected_registry_sha256=registry.sha256, now=CHECKED)
+                                expected_registry_sha256=registry.sha256,
+                                expected_learner_id=LEARNER, now=CHECKED)
         self.assertEqual(result.state, DossierState.QUARANTINED)
+
+    def test_practitioner_cannot_review_own_dossier(self):
+        _, dossier, _, _ = fixture()
+        with self.assertRaises(ValueError):
+            replace(dossier, reviewer=dossier.practitioner_id)
+
+    def test_mixed_learners_cannot_complete_dossier(self):
+        registry, dossier, records, _ = fixture()
+        another = replace(dossier.exercises[0], exercise_id="exercise-b")
+        extended = replace(dossier, exercises=(dossier.exercises[0], another))
+        work = tuple(ExerciseSubmission.from_worksheet(
+            extended, exercise, submitted_by=learner,
+            submitted_at=REGISTERED + timedelta(seconds=2),
+            gross_change_aud=Decimal("-5"), net_change_aud=Decimal("-7.125"),
+        ) for exercise, learner in zip(extended.exercises, (LEARNER, "fixture-learner-b")))
+        result = assess_dossier(registry, extended, records, work,
+                                expected_dossier_sha256=extended.sha256,
+                                expected_registry_sha256=registry.sha256,
+                                expected_learner_id=LEARNER, now=CHECKED)
+        self.assertFalse(result.synthetic_exercises_complete)
+        self.assertEqual(tuple(item.result for item in result.exercises),
+                         (ExerciseResult.PASS, ExerciseResult.LEARNER_MISMATCH))
+        corrected = ExerciseSubmission.from_worksheet(
+            extended, another, submitted_by=LEARNER,
+            submitted_at=REGISTERED + timedelta(seconds=2),
+            gross_change_aud=Decimal("-5"), net_change_aud=Decimal("-7.125"),
+        )
+        completed = assess_dossier(
+            registry, extended, records, (work[0], corrected),
+            expected_dossier_sha256=extended.sha256, expected_registry_sha256=registry.sha256,
+            expected_learner_id=LEARNER, now=CHECKED,
+        )
+        self.assertTrue(completed.synthetic_exercises_complete)
+
+    def test_expected_learner_required_and_pinned_even_without_work(self):
+        registry, dossier, records, submission = fixture()
+        other = assess(expected_learner_id="fixture-learner-b")
+        self.assertEqual(other.exercises[0].result, ExerciseResult.LEARNER_MISMATCH)
+        self.assertFalse(other.synthetic_exercises_complete)
+        with self.assertRaises(ValueError):
+            assess(expected_learner_id="real-person")
+        with self.assertRaises(TypeError):
+            assess_dossier(
+                registry, dossier, records, (submission,),
+                expected_dossier_sha256=dossier.sha256, expected_registry_sha256=registry.sha256,
+                now=CHECKED,
+            )
+        blank = tuple(assess_dossier(
+            registry, dossier, records, (), expected_dossier_sha256=dossier.sha256,
+            expected_registry_sha256=registry.sha256, expected_learner_id=learner, now=CHECKED,
+        ) for learner in (LEARNER, "fixture-learner-b"))
+        self.assertNotEqual(blank[0].provenance_sha256, blank[1].provenance_sha256)
+        self.assertFalse(blank[0].synthetic_exercises_complete)
+        self.assertFalse(blank[1].synthetic_exercises_complete)
+
+    def test_reject_untyped_or_unbounded_dossier_and_worksheet_inputs(self):
+        registry, dossier, records, submission = fixture()
+        citation, claim, exercise = dossier.claims[0].citations[0], dossier.claims[0], dossier.exercises[0]
+        for changes in (
+            {"version": True}, {"purpose": KnowledgePurpose.TRAINING}, {"role": "support"},
+            {"rights_request": None}, {"source_id": "fixture-other-source"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises((TypeError, ValueError)):
+                replace(citation, **changes)
+        for changes in ({"statement": ""}, {"citations": []}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(claim, **changes)
+        for changes in (
+            {"scope": replace(SCOPE, environment=type(SCOPE.environment).PAPER)},
+            {"claims": []}, {"exercises": ()},
+            {"exercises": (replace(exercise, claim_id="other"),)},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(dossier, **changes)
+        with self.assertRaises(ValueError):
+            replace(exercise, opening_value_aud=Decimal("1000000000000"),
+                    closing_value_aud=Decimal("0"), costs_aud=Decimal("1000000000000"))
+        for changes in ({"gross_change_aud": 1.0}, {"gross_change_aud": Decimal("-0")},
+                        {"work": b""}):
+            with self.subTest(changes=changes), self.assertRaises((TypeError, ValueError)):
+                replace(submission, **changes)
+        with self.assertRaises(DossierError):
+            ExerciseSubmission.from_worksheet(
+                dossier, replace(exercise, exercise_id="other"), submitted_by=LEARNER,
+                submitted_at=CHECKED, gross_change_aud=Decimal("-5"),
+                net_change_aud=Decimal("-7.125"),
+            )
+        for changes in ({"expected_learner_id": ""}, {"expected_dossier_sha256": "bad"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                assess(**changes)
+        for invalid_registry, invalid_rights, invalid_work in (
+            (None, records, (submission,)), (registry, list(records), (submission,)),
+            (registry, records, [submission]),
+        ):
+            with self.assertRaises(DossierError):
+                assess_dossier(
+                    invalid_registry, dossier, invalid_rights, invalid_work,
+                    expected_dossier_sha256=dossier.sha256,
+                    expected_registry_sha256=registry.sha256,
+                    expected_learner_id=LEARNER, now=CHECKED,
+                )
+
+    def test_missing_source_and_worksheet_for_different_dossier_are_denied(self):
+        registry, dossier, records, _ = fixture()
+        other = registry.entries[1].source
+        partial = register_source(KnowledgeRegistry(), source=other,
+                                  expected_source_sha256=other.sha256, now=REGISTERED)
+        missing = assess_dossier(
+            partial, dossier, records, (), expected_dossier_sha256=dossier.sha256,
+            expected_registry_sha256=partial.sha256, expected_learner_id=LEARNER, now=CHECKED,
+        )
+        self.assertEqual(missing.state, DossierState.QUARANTINED)
+        changed = replace(dossier, review_evidence_sha256="d" * 64)
+        wrong = ExerciseSubmission.from_worksheet(
+            changed, changed.exercises[0], submitted_by=LEARNER, submitted_at=CHECKED,
+            gross_change_aud=Decimal("-5"), net_change_aud=Decimal("-7.125"),
+        )
+        with self.assertRaises(DossierError):
+            assess((registry, dossier, records, wrong))

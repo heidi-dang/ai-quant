@@ -74,6 +74,7 @@ class ExerciseResult(Enum):
     INCORRECT = "incorrect-worksheet"
     MISSING = "missing-submitted-worksheet"
     UNAVAILABLE = "worksheet-not-available-at-check"
+    LEARNER_MISMATCH = "worksheet-submitter-does-not-match-expected-learner"
 
 
 def _identifier(value: str, *, fixture: bool = False) -> None:
@@ -224,6 +225,8 @@ class PractitionerDossier:
     def __post_init__(self) -> None:
         for value in (self.dossier_id, self.practitioner_id, self.reviewer):
             _identifier(value, fixture=True)
+        if self.practitioner_id == self.reviewer:
+            raise ValueError("Synthetic practitioner and independent dossier reviewer must differ")
         _digest(self.review_evidence_sha256)
         if type(self.scope) is not Scope or self.scope.environment is not Environment.HISTORICAL:
             raise ValueError("Explicit historical synthetic dossier scope required")
@@ -339,6 +342,7 @@ class DossierAssessment:
     state: DossierState
     dossier_sha256: str
     registry_sha256: str
+    expected_learner_id: str
     checked_at: datetime
     claims: tuple[ClaimAssessment, ...]
     exercises: tuple[ExerciseAssessment, ...]
@@ -433,14 +437,17 @@ def _claim(registry: KnowledgeRegistry, dossier: PractitionerDossier, claim: Cla
 
 
 def _exercise(dossier: PractitionerDossier, exercise: WorksheetExercise,
-              submission: ExerciseSubmission | None, now: datetime) -> ExerciseAssessment:
+              submission: ExerciseSubmission | None, expected_learner_id: str,
+              now: datetime) -> ExerciseAssessment:
     if submission is None:
         return ExerciseAssessment(exercise.exercise_id, ExerciseResult.MISSING, None)
     if (submission.dossier_sha256 != dossier.sha256
             or submission.exercise_sha256 != exercise.sha256):
         raise DossierError("Submitted worksheet is not pinned to this dossier and exercise")
-    if (not dossier.reviewed_at <= submission.submitted_at < dossier.expires_at
-            or submission.submitted_at > now):
+    if submission.submitted_by != expected_learner_id:
+        result = ExerciseResult.LEARNER_MISMATCH
+    elif (not dossier.reviewed_at <= submission.submitted_at < dossier.expires_at
+          or submission.submitted_at > now):
         result = ExerciseResult.UNAVAILABLE
     else:
         gross = Fraction(exercise.closing_value_aud) - Fraction(exercise.opening_value_aud)
@@ -458,6 +465,7 @@ def assess_dossier(
     *,
     expected_dossier_sha256: str,
     expected_registry_sha256: str,
+    expected_learner_id: str,
     now: datetime,
 ) -> DossierAssessment:
     """Review exact current synthetic citations, contrary evidence and worksheets.
@@ -472,11 +480,14 @@ def assess_dossier(
     Missing first-party support or contrary evidence abstains.
     Correct submitted arithmetic is synthetic exercise evidence only; reading,
     attention, reputation and unsupported claims never complete an exercise.
+    Each worksheet must belong to the independently expected fixture learner;
+    mixed or substituted learner receipts cannot establish completion.
     """
     if type(registry) is not KnowledgeRegistry or type(dossier) is not PractitionerDossier:
         raise DossierError("Explicit immutable registry and synthetic dossier required")
     _digest(expected_dossier_sha256)
     _digest(expected_registry_sha256)
+    _identifier(expected_learner_id, fixture=True)
     if (not hmac.compare_digest(dossier.sha256, expected_dossier_sha256)
             or not hmac.compare_digest(registry.sha256, expected_registry_sha256)):
         raise DossierError("Independent dossier or current registry pin mismatch")
@@ -506,8 +517,10 @@ def assess_dossier(
         claims = tuple(
             _claim(registry, dossier, claim, indexed, checked) for claim in dossier.claims
         )
-    exercises = tuple(_exercise(dossier, item, by_exercise.get(item.exercise_id), checked)
-                      for item in dossier.exercises)
+    exercises = tuple(
+        _exercise(dossier, item, by_exercise.get(item.exercise_id), expected_learner_id, checked)
+        for item in dossier.exercises
+    )
     if any(item.state is DossierState.QUARANTINED for item in claims):
         state = DossierState.QUARANTINED
     elif any(item.state is DossierState.ABSTAIN for item in claims):
@@ -515,15 +528,18 @@ def assess_dossier(
     else:
         state = DossierState.RESEARCH_ELIGIBLE
     digest = canonical_hash({
-        "schema": "synthetic-practitioner-dossier-assessment-v1",
+        "schema": "synthetic-practitioner-dossier-assessment-v2",
         "state": state.value, "dossier_sha256": dossier.sha256,
-        "registry_sha256": registry.sha256, "checked_at": checked,
-        "claims": [[item.claim_id, item.state.value, [reason.value for reason in item.reasons],
-                    item.support_count, item.contrary_count, item.source_assessment_sha256]
-                   for item in claims],
+        "registry_sha256": registry.sha256, "expected_learner_id": expected_learner_id,
+        "checked_at": checked,
+        "claims": [
+            [item.claim_id, item.state.value, [reason.value for reason in item.reasons],
+             item.support_count, item.contrary_count, item.source_assessment_sha256]
+            for item in claims
+        ],
         "exercises": [
             [item.exercise_id, item.result.value, item.work_sha256] for item in exercises
         ],
     })
-    return DossierAssessment(state, dossier.sha256, registry.sha256, checked,
-                             claims, exercises, digest)
+    return DossierAssessment(state, dossier.sha256, registry.sha256, expected_learner_id,
+                             checked, claims, exercises, digest)
