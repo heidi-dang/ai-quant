@@ -59,9 +59,9 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP51 | AI security | Partial | Strict bounded typed request parsing, scope checks, source text treated as evidence; full deployed tool threat and prompt-injection qualification pending. |
 | WP52 | Opportunity reports | Partial | Immutable synthetic non-actionable opportunity receipt across rule, strategy, uncertainty and depth pins with explicit contrarian risks; actual opportunity certification pending. |
 | WP53 | Approval centre | Partial | Immutable synthetic review record, expiry, revoke and exact one-use transition; no authenticated owner or actual approval authority. |
-| WP54 | Market terminal | Pending | See master roadmap acceptance criteria. |
+| WP54 | Market terminal | Partial | Bounded synthetic UTC market-view projection, missing/gap/stale evidence; actual chart UI, licensed data and venue qualification pending. |
 | WP55 | Portfolio/performance | Partial | Exact synthetic current portfolio and segregated hypothetical disposal/P&L projection, digest and FIFO reconciliation; deployed UI and actual account history pending. |
-| WP56 | Autonomous admin | Pending | See master roadmap acceptance criteria. |
+| WP56 | Autonomous admin | Partial | Read-only synthetic administration view with exactly four mandate values and review/degradation state; actual authenticated administration pending. |
 | WP57 | Security isolation | Partial | Private SCRAM, narrow role and socket-denial fixtures; complete production isolation pending. |
 | WP58 | Concurrency | Partial | Transaction locking and concurrency qualification; complete employee/service fencing pending. |
 | WP59 | Execution faults | Partial | Synthetic invalid prefix, duplicates, late expiry and rollback; full execution fault catalogue pending. |
@@ -84,23 +84,23 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP76 | R/R and expectancy | Partial | Cost-adjusted baseline and conditional outcomes; real strategy expectancy/SR not qualified. |
 | WP77 | Drawdown and portfolio breakers | Partial | Exact cashflow-adjusted synthetic HWM, UTC session loss budgets, correlated risk and explicit review latch; F51–53 verified, full deployed controls pending. |
 | WP78 | Futures/leverage | Pending | See master roadmap acceptance criteria. |
-| WP79 | Signal certification | Pending | See master roadmap acceptance criteria. |
+| WP79 | Signal certification | Partial | Independent synthetic signal evidence reconstruction, policy, calibration, uncertainty, depth and contrary evidence; unresolved rules and venue identity mismatch remain non-actionable. |
 | WP80 | Professional benchmark suite | Partial | Seeded independent numerical tests; complete benchmark programme pending. |
 | WP81 | Persistent knowledge engine | Partial | Immutable synthetic knowledge source credibility and evidence registry, purpose-specific version/retraction; durable governed knowledge engine and actual sources pending. |
-| WP82 | Professional practitioner research | Pending | See master roadmap acceptance criteria. |
-| WP83 | Continuous acquisition | Pending | See master roadmap acceptance criteria. |
-| WP84 | Strategy discovery | Pending | See master roadmap acceptance criteria. |
-| WP85 | Strategy competition | Pending | See master roadmap acceptance criteria. |
-| WP86 | Multi-objective optimization | Pending | See master roadmap acceptance criteria. |
-| WP87 | Outcome learning | Pending | See master roadmap acceptance criteria. |
-| WP88 | Counterfactual learning | Pending | See master roadmap acceptance criteria. |
-| WP89 | Regime adaptation | Pending | See master roadmap acceptance criteria. |
+| WP82 | Professional practitioner research | Partial | Synthetic practitioner dossiers with versioned cited source/rights, contrary evidence, distinct reviewer and one learner’s submitted exercise proof; real source review pending. |
+| WP83 | Continuous acquisition | Partial | Bounded rights-pinned synthetic cadence, backpressure, dedup and review planning; actual acquisition and deployed worker pending. |
+| WP84 | Strategy discovery | Partial | Pure data-only restricted strategy templates, exact typed trial-plan and distinct evidence checks; actual sandbox/discovery workflow pending. |
+| WP85 | Strategy competition | Partial | Matched synthetic competition protocol with complete immutable trial roster, failed/no-trade retention and independent statistical receipt; deployed durability pending. |
+| WP86 | Multi-objective optimization | Partial | Exact synthetic feasibility-first Pareto fronts with net expectancy, uncertainty, cost, tail and risk bounds; actual data/calibration pending. |
+| WP87 | Outcome learning | Partial | Segregated synthetic outcome journal with mature labels, exact signed non-overlapping attribution and alias protection; actual reconciled outcome provenance pending. |
+| WP88 | Counterfactual learning | Partial | Descriptive synthetic replay compares no-trade and bounded fill/cost scenarios; no actual balance effects or causal claims; real qualified replay pending. |
+| WP89 | Regime adaptation | Partial | Scoped synthetic model/regime and mature drift review, unknown evidence abstains; no automatic promotion or risk expansion; actual qualification pending. |
 | WP90 | Controlled model improvement | Pending | See master roadmap acceptance criteria. |
 | WP91 | Source credibility | Partial | Typed synthetic credibility/provenance, purpose, expiry, evidence pin, version and revocation; actual verified external credibility and contradiction resolution pending. |
 | WP92 | Knowledge/strategy version control | Partial | Private SQLite synthetic model metadata versioning and revocation plus exact pins; full governed persistent knowledge/strategy revision control pending. |
 | WP93 | Learning scheduler | Partial | Bounded synthetic schedule planning with UTC cutoffs, unique cadence, backpressure and restart replay; deployed learning scheduler and real continuity pending. |
-| WP94 | Independent learning qualification | Pending | See master roadmap acceptance criteria. |
-| WP95 | Learning dashboard | Pending | See master roadmap acceptance criteria. |
+| WP94 | Independent learning qualification | Partial | Synthetic typed independent validator/reviewer identities and exact locked holdout/reproducibility pins; actual authenticated signature and independent environment pending. |
+| WP95 | Learning dashboard | Partial | Read-only synthetic curriculum view from complete pinned evidence roster, stale/failed visibility, exact exercise progress; deployed UI and 80-subject evidence pending. |
 | WP96 | Integrated adaptive intelligence | Pending | See master roadmap acceptance criteria. |
 
 ## Release gates
@@ -124,7 +124,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G15 | Four-value mandate | Partial | Four values and caps; UI/protective exits pending. |
 | G16 | Dot/tunnel | Partial | In-process bounded synthetic MCP protocol and three read-only tools; private tunnel, actual Dot client and deployed authentication pending. |
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
-| G18 | Webapp | Pending | See master roadmap acceptance criteria. |
+| G18 | Webapp | Partial | Read-only synthetic market, administration and learning view projections; actual webapp and E2E authorization/UX qualification pending. |
 | G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
 | G20 | Test adequacy | Partial | 1,082 verified methods; 98.43% Python lines and 96.40% expanded critical branches; twelve exact synthetic mutant checks, full invariant/mutation catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
@@ -140,20 +140,20 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G31 | Security boundaries | Partial | Private role authentication and security tests; full threat coverage pending. |
 | G32 | Professional rulebook | Partial | 40 typed rule receipts, exact scope/time binding and fail-closed aggregation; full rule qualification pending. |
 | G33 | Sizing and leverage | Partial | Exact synthetic conservative sizing and protective quantity tests; actual venue/derivative and full leverage qualification pending. |
-| G34 | Signal evidence | Partial | Synthetic opportunity evidence pins, contrarian risks and non-actionable missing/failed hard-rule reporting; actual signal certification pending. |
+| G34 | Signal evidence | Partial | Synthetic signal evidence independently replays rule, strategy, calibration, uncertainty and depth; incompatible scope and unresolved applicable rules deny readiness; actual qualification pending. |
 | G35 | Loss and discipline | Partial | Exact synthetic F51–53 loss/drawdown and correlated exposure checks; additional stop/overtrade and authoritative deployment pending. |
-| G36 | Drift | Partial | Synthetic feature/outcome drift, explicit threshold suspension and stale/insufficient abstention; actual requalification pending. |
+| G36 | Drift | Partial | Synthetic feature/outcome drift and scoped regime review with mature-label support, suspension and stale/insufficient abstention; actual requalification pending. |
 | G37 | Strategy/model lineage | Partial | Immutable synthetic strategy/model lineage, persisted model metadata and quarantine, exact source/artifact evidence pins; signed independent promotion pending. |
 | G38 | Upgrades/rollback | Partial | Verified forward migration and restart, synthetic staged compatibility/mixed-version records; actual rollback and deployment pending. |
-| G39 | Knowledge credibility | Partial | Typed synthetic source credibility and purpose/evidence registry; real sources and full contradiction qualification pending. |
-| G40 | Revision/retraction | Partial | Synthetic purpose-specific lineage quarantine, persistent local dataset and model revocation tests; independently governed production propagation pending. |
-| G41 | Discovery fairness/security | Pending | See master roadmap acceptance criteria. |
-| G42 | Competition/optimization | Pending | See master roadmap acceptance criteria. |
-| G43 | Outcome integrity | Partial | Synthetic conditional outcome/label maturity and financial accounting; complete lineage pending. |
-| G44 | Controlled retraining | Pending | See master roadmap acceptance criteria. |
-| G45 | Counterfactual | Pending | See master roadmap acceptance criteria. |
+| G39 | Knowledge credibility | Partial | Typed synthetic dossiers with credible source/rights, contrary evidence, distinct review and actual submitted synthetic worksheets; real source credibility pending. |
+| G40 | Revision/retraction | Partial | Synthetic purpose-specific lineage quarantine, rights-pinned acquisition plan and local dataset/model revocation; independently governed production propagation pending. |
+| G41 | Discovery fairness/security | Partial | Bounded pure data-only predeclared discovery templates, full typed trial-plan/causal roster checks; actual durable sandboxed execution pending. |
+| G42 | Competition/optimization | Partial | Matched synthetic competition with complete trial history and exact feasibility-first optimization; end-to-end independent actual data/evidence qualification pending. |
+| G43 | Outcome integrity | Partial | Synthetic segregated mature outcome journal with exact signed attribution and immutable evidence alias checks; actual reconciled outcome lineage pending. |
+| G44 | Controlled retraining | Partial | Synthetic separate independent validation actors, locked holdout, reproducible artifact/receipt pins; actual authenticated validator, retraining cycles and signed rollback pending. |
+| G45 | Counterfactual | Partial | Descriptive synthetic counterfactual with no actual effect, fill/cost intervals and explicit unsupported causality; real qualified outcome replay pending. |
 | G46 | Adversarial coverage | Partial | Adversarial regressions with independent receipts; full F01–80 pending. |
-| G47 | Learning UI | Pending | See master roadmap acceptance criteria. |
+| G47 | Learning UI | Partial | Synthetic curriculum and evidence roster projection with exact exercise progress and stale/failed states; actual 80-subject UI and E2E checks pending. |
 | G48 | Integrated release | Pending | See master roadmap acceptance criteria. |
 
 The original [master roadmap](MASTER_ROADMAP.md) defines the complete criteria; [implementation status](IMPLEMENTATION_STATUS.md) contains measured sprint evidence. Real-market data access and live readiness are separate gates; paper development is not evidence of live qualification.
