@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
+from itertools import repeat
 import unittest
 from uuid import UUID
 
@@ -197,6 +198,79 @@ class ResearchJobTests(unittest.TestCase):
                         observed_at=event_at)
         state = replay_job(request, (claim,), now=event_at)
         self.assertEqual(state.attempts[0].lease_expires_at,deadline)
+
+    def test_request_and_event_identity_reject_noncanonical_ids_and_digests(self):
+        for invalid in ("bad-id", str(UUID(int=0)), "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replace(REQUEST, job_id=invalid)
+        for invalid in ("a"*63, "A"*64, "z"*64, None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replace(REQUEST, protocol_digest=invalid)
+        claim = event(1,JobEventKind.CLAIM,1)
+        with self.assertRaises(ValueError):
+            replace(claim, event_id=str(UUID(int=0)))
+        with self.assertRaises(ValueError):
+            replace(claim, request_digest="invalid")
+
+    def test_submission_and_journal_flood_bounds_reject_without_partial_state(self):
+        # Identical retries are accepted as one logical record, but the
+        # input bound must still prevent an unending duplicate flood.
+        self.assertEqual(register_requests(repeat(REQUEST,1000)),(REQUEST,))
+        with self.assertRaisesRegex(ValueError,"excessive"):
+            register_requests(repeat(REQUEST,1001))
+        with self.assertRaises(ValueError):
+            register_requests((REQUEST,{"job_id": JOB}))
+        claim = event(1,JobEventKind.CLAIM,1)
+        valid = replay(repeat(claim,100),now=1)
+        self.assertEqual(len(valid.journal),1)
+        self.assertIsNone(valid.publication)
+        with self.assertRaisesRegex(ValueError,"excessive"):
+            replay(repeat(claim,20001),now=1)
+        with self.assertRaises(ValueError):
+            replay((claim,{"event_id": claim.event_id}),now=1)
+
+    def test_conflicting_completion_and_failure_payloads_are_not_worker_effects(self):
+        done = event(2,JobEventKind.COMPLETE,2,artifact="c"*64)
+        with self.assertRaises(ValueError):
+            replace(done,failure_code=FailureCode.WORKER_ERROR)
+        fail = event(2,JobEventKind.FAIL,2,failure=FailureCode.WORKER_ERROR)
+        for changes in ({"failure_code":None},{"failure_code":"worker_error"},
+                        {"failure_code":FailureCode.ATTEMPTS_EXHAUSTED},
+                        {"artifact_digest":"c"*64}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(fail,**changes)
+
+    def test_precreation_observation_and_untyped_restore_are_denied(self):
+        with self.assertRaises(ValueError):
+            replay((),now=-1)
+        with self.assertRaises(TypeError):
+            replay_job({"job_id":JOB},(),now=T)
+        claim = event(1,JobEventKind.CLAIM,1)
+        state = replay((claim,),now=1)
+        with self.assertRaises(TypeError):
+            restore_job(REQUEST,list(state.journal),state.journal_digest,
+                        now=T+timedelta(seconds=1))
+        self.assertEqual(restore_job(REQUEST,state.journal,state.journal_digest,
+                                     now=T+timedelta(seconds=1)),state)
+
+    def test_retryable_failures_exhaust_budget_and_preserve_attempt_causes(self):
+        events = (
+            event(1,JobEventKind.CLAIM,1),
+            event(2,JobEventKind.FAIL,2,failure=FailureCode.WORKER_ERROR),
+            event(3,JobEventKind.CLAIM,3,actor="worker-2",fence=2),
+            event(4,JobEventKind.FAIL,4,actor="worker-2",fence=2,
+                  failure=FailureCode.RESOURCE_LIMIT),
+        )
+        failed = replay(events,now=5)
+        self.assertEqual(failed.status,JobStatus.FAILED)
+        self.assertEqual(failed.failure_code,FailureCode.ATTEMPTS_EXHAUSTED)
+        self.assertEqual(tuple(attempt.failure_code for attempt in failed.attempts),
+                         (FailureCode.WORKER_ERROR,FailureCode.RESOURCE_LIMIT))
+        self.assertEqual(tuple(attempt.status for attempt in failed.attempts),
+                         (AttemptStatus.FAILED,AttemptStatus.FAILED))
+        self.assertIsNone(failed.publication)
+        with self.assertRaises(ValueError):
+            replay((*events,event(5,JobEventKind.CLAIM,5,fence=3)),now=5)
 
     def test_checkpoint_digest_is_deterministic_and_observation_time_explicit(self):
         claim = event(1,JobEventKind.CLAIM,1)
