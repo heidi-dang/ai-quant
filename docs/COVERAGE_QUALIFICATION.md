@@ -150,3 +150,17 @@ Remaining: expand meaningful tests for these categories, repeat both
 measurements on the exact integrated source, measure SQL/other enabled
 invariants separately, and qualify the proposed critical mutation tests.
 Neither measured result qualifies G20 or enables release/live operation.
+
+## Integrated Sprint 08 remeasurement
+
+The integrated source candidate `2f01c9fa2551f64998a6b74e82ddc4db5d7ce6ab` reached both numeric thresholds with the private PG16.16 driver using coverage.py 7.10.7. No source exclusions or threshold changes were made. The critical inventory expanded to include the professional rulebook and research-job fencing; the order book is included by the existing paper-module rule.
+
+| Metric | Covered / total | Result |
+|---|---:|---:|
+| Overall line coverage | 5,752 / 5,891 | 97.64% |
+| Overall branch coverage | 1,966 / 2,098 | 93.71% |
+| Critical branch coverage | 1,501 / 1,574 | 95.36% |
+
+The instrumented run discovered 575 methods, executed 465 successfully, retained 110 explicit opt-in skips and had no failures or errors. It returned exit 1 because the harness deliberately rejects skips, even with both numeric thresholds met. The omitted methods were independently exercised (105 migration tests, three actual G11 tests and two retained evidence tests). The uninstrumented offline/evidence run passed 450 methods with 125 fixture-dependent skips; independently running the latter gave 105 actual migration, 16 driver, three G11 and one retained-original-artifact method. All 575 distinct methods were verified across these runs, not claimed as one all-enabled execution. Neither Python coverage nor these test counts qualify SQL branch coverage, the full roadmap invariant catalogue or mutation testing. **G20 remains partial.**
+
+One earlier instrumented attempt used an underscore in the randomly generated private path, which was correctly refused by the existing SQL migration guard. The harness now exclusively creates a private directory using an alphanumeric suffix, instead of weakening the migration guard. The isolation assertion was updated to require the enlarged list of 20 denied imports plus the new book/job fixture outputs. Both corrections have focused regression tests.
