@@ -1,0 +1,152 @@
+# Python coverage qualification (Sprint 08)
+
+**G20 remains unqualified.** Its original requirements are at least 90% overall
+line coverage, at least 95% critical branch coverage, passing enabled invariant
+fixtures, and proposed mutation testing for critical checks. Do not substitute
+combined coverage for either numeric measure.
+
+## Scope and measurement
+
+Measured on the source candidate at PR #10
+`e49462c7c8241dd7f6e2e8379ce4f55c76ac30a2`, with this qualification-only harness
+and its tests added, on Ubuntu 24.04.5, Linux CPython 3.12.3. No edits to the
+measured production modules, no data collection, and no system/global installs.
+
+The denominator is all 34 Python files under `src/ai_quant`. The script checks
+the JSON inventory against every Python source file on disk; missing/extra
+files and empty or invalid counts fail closed. No source file exclusions and no
+source-level coverage pragmas were found in that candidate. Tests, scripts, SQL,
+generated files outside the source package, and dependencies are not application
+Python statements. PostgreSQL procedure coverage is not measured.
+
+Critical scope conservatively includes every `paper_*.py` file, plus
+`contracts.py`, `domain.py`, `event_wire.py`, `recovery_wire.py`, `risk.py`,
+`market_admission.py`. This is a proposed initial G20 critical inventory, not
+permission to remove future critical modules. It covers mandate and capital
+authorization, financial contracts, lifecycle, exact event/recovery encoding,
+durable workflow, reservations, disposal, positions, valuation, risk and
+reconciliation. Review the inventory whenever new financial or authority code
+is added. The remaining source contributes to overall coverage.
+
+Coverage.py records executed statements and line-to-line branch arcs in the
+main Python process (including test threads). Report separate covered/total
+integers; threshold tests use integer comparisons before rounding. Standard
+coverage.py line/arc behavior applies, not condition/decision or path coverage.
+Subprocess-only code, SQL functions, omitted optional fixture processes, and
+external runtimes are not instrumented by this harness. Coverage does not
+prove business logic, concurrency, authentication, correct assertions, or
+mutant detection.
+
+## Pinned test dependency and reproducibility
+
+Coverage.py 7.10.7, pure Python wheel (no C extension), Apache-2.0, Python >=3.9.
+Official release metadata: <https://pypi.org/pypi/coverage/7.10.7/json>.
+Official project documentation: <https://coverage.readthedocs.io/en/7.10.7/>.
+The wheel metadata has no required runtime dependencies on this CPython version
+without extras. Verified official artifact:
+`coverage-7.10.7-py3-none-any.whl` SHA256
+`f7941f6f2fe6dd6807a1208737b8a0cbcf1cc6d7b07d24998ad2d63590868260`.
+The exact pin is in `requirements/coverage.txt`. It is a development-only
+optional tool, not a runtime dependency. The driver-enabled measurement used
+the existing separately hash-locked psycopg 3.3.11 (pure Python) and
+typing-extensions 4.16.0 wheels; see [driver qualification](POSTGRES_DRIVER_QUALIFICATION.md).
+
+From the checkout, prepare a private virtual environment and official artifacts.
+Artifact acquisition is a separate networked step; measurement is offline and
+uses synthetic tests only. No global packages or services are changed.
+
+```bash
+umask 077
+root=$(mktemp -d /tmp/ai-quant-coverage.XXXXXXXX)
+mkdir "$root/wheels" "$root/home"
+env -i PATH="$PATH" HOME="$root/home" LC_ALL=C python3 -m venv "$root/venv"
+venv="$root/venv/bin/python"
+curl -fsSL 'https://files.pythonhosted.org/packages/ec/16/114df1c291c22cac3b0c127a73e0af5c12ed7bbb6558d310429a0ae24023/coverage-7.10.7-py3-none-any.whl' \
+  -o "$root/wheels/coverage-7.10.7-py3-none-any.whl"
+# For driver mode, copy previously verified locked driver wheels into wheels/.
+# Or fetch via the existing driver qualification procedure.
+sha256sum "$root"/wheels/*.whl
+env -i PATH="$PATH" HOME="$root/home" LC_ALL=C PIP_CONFIG_FILE=/dev/null \
+  "$venv" -I -m pip --isolated --disable-pip-version-check install \
+  --no-index --find-links "$root/wheels" --only-binary=:all: --require-hashes \
+  -r requirements/coverage.txt -r requirements/paper-postgres.txt
+"$venv" -I -m pip --isolated check
+"$venv" -I -m coverage --version
+"$venv" -I scripts/check_coverage.py
+# Optional: known trusted PostgreSQL 16 server binaries, no system installation.
+"$venv" -I scripts/check_coverage.py --pg-bindir "$PG_BINDIR" --pg-sharedir "$PG_SHAREDIR"
+```
+
+The measured installation used the hash-verified wheel via direct official
+artifact URL and existing verified driver wheels, with `pip --no-index
+--require-hashes`; pip check had no broken requirements. The Python tracer is
+explicitly selected with `timid=True`. No external fixture connection settings
+are inherited. Driver mode initializes a new PG16 socket-only cluster under a
+new mode-0700 private directory, host auth rejected, local fixture trust only,
+private socket 0700, no external listener, no real credentials. Its tests
+exercise actual application driver operations; the cluster stops in a
+`finally` block. This is not production authentication qualification.
+
+Each run prints the private report directory and records coverage data,
+coverage.json, summary.json and tests.log there (0600 files); no generated
+reports belong in Git. The script returns nonzero for test failure, empty runs,
+skips, expected failures or either numerical threshold failure. A zero exit
+would mean the selected Python measurement passed that limited check, not that
+G20's other gates are met.
+
+## Observed results
+
+| Mode | Executed successful / discovered | Skipped | Line coverage | All branches | Critical branches | Exit |
+|---|---:|---:|---:|---:|---:|---:|
+| Offline, no DB | 363 / 469 | 106 | 4612 / 4923 = 93.68% | 1513 / 1748 = 86.56% | 1048 / 1224 = 85.62% | 1 |
+| Private PostgreSQL 16.16 driver | 379 / 469 | 90 | 4715 / 4923 = 95.77% | 1541 / 1748 = 88.16% | 1076 / 1224 = 87.91% | 1 |
+
+Both corrected runs had zero failures/errors. Driver mode activated 16
+additional tests and stopped cleanly, with the fixture postmaster PID file
+absent. Offline mode retained 106 fixture-dependent skips; driver mode retained
+90, including other psql/G11 fixture-dependent cases. They must remain explicit
+and be separately qualified. An earlier attempt incorrectly omitted the
+repository source from child subprocess PYTHONPATH and failed two existing
+tests; that harness defect was fixed before the above clean measurements.
+
+At the existing 1,224 critical-arc denominator, 1,163 arcs must be covered to
+meet 95%. The better driver baseline needs **87 additional distinct covered
+arcs** (the no-driver baseline needs 115), assuming no denominator changes.
+
+## Priority gaps
+
+Missing arc counts in the better driver measurement, sorted by number missed.
+The categories below are directly derived from the missing arc locations.
+Prefer meaningful adversarial assertions and actual fixture evidence, not
+synthetic calls solely to turn a percentage green.
+
+| Critical module | Covered / total | Missed | Specific uncovered rejection/transition categories |
+|---|---:|---:|---|
+| paper_recovery.py | 83/102 | 19 | UUID/digest validity, typed intent/scope/sequence/journal bounds, duplicate/missing connection and attempt state transitions, backwards observation, reconciliation dispatch, non-tuple journal |
+| paper_disposal.py | 74/90 | 16 | UUID/type/precision/fill validation; scope and instrument mismatch; wrong evidence/digest; lot quantity bounds; duplicate order/event/disposal IDs; bounded order/fill input; conservation invariant |
+| paper_postgres.py | 31/44 | 13 | Non-Decimal and invalid terminal spend/status; malformed SQL receipts; missing/mismatched sleeve or commitment; event scope/correlation mismatch; oversized/malformed or out-of-sequence reads |
+| paper_reconciliation.py | 88/100 | 12 | Malformed identifiers, symbol/venue/digest/status; wrong observation/scope/cash types; completeness booleans; invalid expected venue |
+| paper_exposure.py | 84/96 | 12 | Invalid digest/version/decimal/verification types; unsorted/duplicate row keys, pending/held overlap and held-set mismatch; wrong mandate/proposal types; aggregate risk invariant |
+| paper_recovery_store.py | 13/22 | 9 | Disallowed connection identity/host, wrong intent/admission binding, wrong role, journal size/chaining/digest/sequence errors, malformed result receipt |
+| recovery_wire.py | 78/86 | 8 | Depth/length bounds; financial type/range/precision; wrong proof/event types; unexpected wire digest; noncanonical serialized representation |
+| paper_valuation.py | 69/76 | 7 | Currency/form validation, reversed FX rate bounds, verified flag, typed request/mark/FX, unexpected expected-FX digest |
+| paper_mandate.py | 77/84 | 7 | Approval evidence/receipt/mandate typing; invalid recorded approval time; malformed state/clock; wrong replacement/approval argument |
+| paper_event_replay.py | 44/50 | 6 | Noncanonical UUID, invalid event and envelope/payload type, instrument mismatch, malformed or oversized event sequence |
+| paper_workflow.py | 13/18 | 5 | Venue/order-ID/request typing and validation, receipt/intent mismatch |
+| paper_authorized.py | 5/10 | 5 | Mandate version/epoch, socket/host guard, role identity, stale timestamps, malformed consume receipt |
+| domain.py | 45/50 | 5 | Scope and identity types, probability above one, expiry before/equal observation |
+| paper_positions.py | 36/40 | 4 | Consult per-file missing-branch arcs |
+| paper_lifecycle.py | 56/60 | 4 | Consult per-file missing-branch arcs |
+| risk.py | 47/50 | 3 | Consult per-file missing-branch arcs |
+| paper_risk_snapshot.py | 67/70 | 3 | Consult per-file missing-branch arcs |
+| paper_bars.py | 25/28 | 3 | Consult per-file missing-branch arcs |
+| contracts.py | 75/78 | 3 | Consult per-file missing-branch arcs |
+| event_wire.py | 40/42 | 2 | Consult per-file missing-branch arcs |
+| paper_durable.py | 1/2 | 1 | Consult per-file missing-branch arcs |
+| market_admission.py | 7/8 | 1 | Consult per-file missing-branch arcs |
+| paper_candidate.py | 18/18 | 0 | Coverage criterion only; not proof of complete behavior |
+
+Remaining: expand meaningful tests for these categories, repeat both
+measurements on the exact integrated source, measure SQL/other enabled
+invariants separately, and qualify the proposed critical mutation tests.
+Neither measured result qualifies G20 or enables release/live operation.

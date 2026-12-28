@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Measure source-only line and branch coverage; nonzero until numeric gates pass."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+CRITICAL = {"contracts.py", "domain.py", "event_wire.py", "recovery_wire.py",
+            "risk.py", "market_admission.py"}
+
+
+def critical(path):
+    name = Path(path).name
+    return name.startswith("paper_") or name in CRITICAL
+
+
+def summarize(report, expected_files):
+    files = report["files"]
+    if set(files) != expected_files:
+        raise ValueError("coverage report source inventory mismatch")
+
+    def count(paths, total_key, covered_key):
+        total = covered = 0
+        for path in paths:
+            item = files[path]["summary"]
+            n, hit = item[total_key], item[covered_key]
+            if type(n) is not int or type(hit) is not int or not 0 <= hit <= n:
+                raise ValueError("invalid coverage counter")
+            total += n
+            covered += hit
+        if total == 0:
+            raise ValueError("empty coverage denominator")
+        return {"covered": covered, "total": total, "percent": 100 * covered / total}
+
+    lines = count(files, "num_statements", "covered_lines")
+    branches = count((path for path in files if critical(path)), "num_branches",
+                     "covered_branches")
+    overall_branches = count(files, "num_branches", "covered_branches")
+    return {"overall_lines": lines, "overall_branches": overall_branches,
+            "critical_branches": branches,
+            "thresholds_met": (lines["covered"] * 100 >= lines["total"] * 90
+                               and branches["covered"] * 100 >= branches["total"] * 95)}
+
+
+@contextmanager
+def driver_fixture(root, bindir, sharedir):
+    """Start only a new private socket-only PG16 fixture, never an existing DB."""
+    if not bindir:
+        yield
+        return
+    if os.geteuid() == 0:
+        raise ValueError("fixture needs a non-root user")
+    bindir = Path(bindir).resolve(strict=True)
+    import psycopg
+    if psycopg.__version__ != "3.3.11" or psycopg.pq.__impl__ != "python":
+        raise ValueError("fixture requires locked pure Python psycopg")
+    env = {"PATH": os.defpath, "HOME": str(root / "home"), "LC_ALL": "C"}
+    (root / "home").mkdir(mode=0o700)
+    (root / "socket").mkdir(mode=0o700)
+
+    def command(tool, *args, log):
+        with (root / log).open("ab") as stream:
+            subprocess.run([str(bindir / tool), *map(str, args)], env=env, check=True,
+                           stdout=stream, stderr=subprocess.STDOUT, timeout=90)
+
+    version = subprocess.check_output([str(bindir / "postgres"), "--version"],
+                                      env=env, text=True, timeout=5)
+    if not version.startswith("postgres (PostgreSQL) 16."):
+        raise ValueError("PostgreSQL 16 required")
+    data = root / "data"
+    share = ["-L", str(Path(sharedir).resolve(strict=True))] if sharedir else []
+    command("initdb", *share, "-D", data, "--username=paper_driver_fixture",
+            "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8",
+            log="initdb.log")
+    try:
+        command("pg_ctl", "-D", data, "-l", root / "server.log", "-o",
+                f"-c listen_addresses='' -c unix_socket_directories={root / 'socket'}"
+                " -c unix_socket_permissions=0700 -c port=5432 -c timezone=UTC",
+                "-w", "start", log="start.log")
+        os.environ["AI_QUANT_DRIVER_TEST_ROOT"] = str(root)
+        yield
+    finally:
+        os.environ.pop("AI_QUANT_DRIVER_TEST_ROOT", None)
+        if (data / "postmaster.pid").exists():
+            command("pg_ctl", "-D", data, "-m", "fast", "-w", "stop", log="stop.log")
+        if (data / "postmaster.pid").exists():
+            raise RuntimeError("private PostgreSQL did not stop")
+
+
+def gate_exit(result, summary):
+    # Skipped or expected-failure tests do not establish a complete test run.
+    return 0 if (result.wasSuccessful() and result.testsRun > 0
+                 and not result.skipped and not result.expectedFailures
+                 and summary["thresholds_met"]) else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pg-bindir", help="optional trusted private PostgreSQL 16 binaries")
+    parser.add_argument("--pg-sharedir", help="optional extracted PostgreSQL share directory")
+    args = parser.parse_args()
+    if args.pg_sharedir and not args.pg_bindir:
+        parser.error("--pg-sharedir requires --pg-bindir")
+    import coverage
+    if coverage.__version__ != "7.10.7":
+        raise ValueError("use pinned coverage==7.10.7")
+    os.umask(0o077)
+    os.chdir(REPO)
+    sys.path.insert(0, str(REPO))
+    sys.path.insert(0, str(REPO / "src"))
+    # Do not inherit an existing fixture path or database connection parameters.
+    for key in list(os.environ):
+        if key.startswith(("AI_QUANT_", "PG", "COVERAGE_")):
+            os.environ.pop(key)
+    os.environ["PSYCOPG_IMPL"] = "python"
+    os.environ["PYTHONPATH"] = str(REPO / "src")
+    root = Path(tempfile.mkdtemp(prefix="ai-quant-driver.", dir="/tmp"))
+    print(f"Private evidence directory: {root}", flush=True)
+    cov = coverage.Coverage(branch=True, source=["ai_quant"], config_file=False, timid=True,
+                            data_file=str(root / ".coverage"))
+    with driver_fixture(root, args.pg_bindir, args.pg_sharedir):
+        cov.start()
+        try:
+            suite = unittest.defaultTestLoader.discover(str(REPO / "tests"),
+                                                        top_level_dir=str(REPO))
+            with (root / "tests.log").open("w") as log:
+                result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
+        finally:
+            cov.stop()
+            cov.save()
+    cov.json_report(outfile=str(root / "coverage.json"), pretty_print=True)
+    report = json.loads((root / "coverage.json").read_text())
+    expected_files = {str(path.relative_to(REPO))
+                      for path in (REPO / "src/ai_quant").rglob("*.py")}
+    summary = summarize(report, expected_files)
+    summary.update({"tests_run": result.testsRun, "failures": len(result.failures),
+                    "errors": len(result.errors), "skips": len(result.skipped),
+                    "test_success": result.wasSuccessful(),
+                    "driver_fixture": bool(args.pg_bindir), "coverage": coverage.__version__})
+    (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+    # Passing numeric thresholds alone is not full G20 qualification.
+    return gate_exit(result, summary)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
