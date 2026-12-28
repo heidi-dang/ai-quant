@@ -3,7 +3,7 @@
 The timestamp contract follows the supplied Binance public-data specification:
 spot archive timestamps use milliseconds before 2025, microseconds starting
 2025-01-01. Reference for future independent endpoint qualification:
-https://github.com/binance/binance-public-data. No actual archive data or
+https://github.com/binance/binance-public-data/blob/65789b9bdaf74e065f9db6540296b148be0eac0a/README.md. No actual archive data or
 territorial/data-rights verification is performed here.
 """
 
