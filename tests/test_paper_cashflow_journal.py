@@ -206,3 +206,29 @@ class CashflowJournalTests(unittest.TestCase):
             replay_cashflow(self.opening,(pin(a),)*20001)
         with self.assertRaises(ValueError):
             event(1,Kind.DEPOSIT,"123456789012345678901234567890.1")
+
+    def test_journal_sequence_and_running_account_aggregate_bounds(self):
+        from ai_quant.paper_cashflow_journal import CashflowJournal, JournalLine
+        debit=JournalLine(Account.CASH,D(1),D(0))
+        credit=JournalLine(Account.OWNER_CAPITAL,D(0),D(1))
+        for sequence in (False,0,10001):
+            with self.subTest(sequence=sequence),self.assertRaisesRegex(ValueError,"journal sequence"):
+                CashflowJournal("event",SOURCE,sequence,(debit,credit))
+        # Ten thousand distinct valid maximal deposits reach the aggregate
+        # cap exactly from zero; a positive opening balance makes the last
+        # posting exceed it. No fabricated internals or precision changes.
+        maximal=(pin(event(seq,Kind.DEPOSIT,"1000000000000")) for seq in range(1,10001))
+        with self.assertRaisesRegex(ValueError,"Projected AUD total exceeds supported bounds"):
+            replay_cashflow(self.opening,maximal)
+
+    def test_normalized_exact_wire_dedup_and_negative_external_cashflow(self):
+        original=event(1,Kind.WITHDRAWAL,"-1001.00")
+        equivalent=replace(original,amount_aud=D("-1001.0000000000000000"))
+        self.assertEqual(original.digest,equivalent.digest)
+        report=self.replay(original,equivalent)
+        self.assertEqual(len(report.journals),1)
+        self.assertEqual(report.projected_cash_aud,D("-1"))
+        self.assertEqual(report.external_cashflow_aud,D("-1001"))
+        self.assertEqual(report.net_cost_aud,D(0))
+        self.assertTrue(report.projected_deficit)
+        self.assertEqual(report.baseline_spendable_cash_aud,D(900))
