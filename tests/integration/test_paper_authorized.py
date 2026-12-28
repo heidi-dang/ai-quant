@@ -203,6 +203,11 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
             self.assertFalse(store.record(req,intent,lost))
             self.assertEqual(store.recover(req,intent).status, RecoveryStatus.UNKNOWN)
         self.assertEqual(balances(),(D("959"),D("41"),D("0")))
+        with self.connect() as conn:
+            conn.execute("SET ROLE ai_quant_paper_risk_reader")
+            complete = conn.execute("SELECT complete FROM paper_ledger.read_risk_state('paper',%s)",
+                                    (scope.sleeve,)).fetchone()[0]
+            self.assertFalse(complete)
         # A fresh independent candidate is within the simple group/cash caps,
         # but cannot be admitted while the prior control journal is unresolved.
         second = replace(req, order_id=str(uuid4()), proposal=replace(req.proposal,

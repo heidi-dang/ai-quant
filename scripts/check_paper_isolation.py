@@ -19,13 +19,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ("__init__", "domain", "contracts", "source_policy", "dataset_manifest",
-            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline", "research_validation", "research_metrics", "source_lineage")
+            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline", "research_validation", "research_metrics", "source_lineage", "binance_archive", "tool_policy")
 AUTHORITY = ("risk", "paper_candidate", "paper_lifecycle",
              "paper_postgres", "paper_workflow", "paper_durable", "paper_authorized",
-             "paper_mandate", "paper_positions", "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal")
+             "paper_mandate", "paper_positions", "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal", "paper_valuation", "paper_recovery",
+             "recovery_wire", "paper_recovery_store")
 STANDARD = {
     "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
-    "os", "pathlib", "re", "stat", "typing", "uuid",
+    "io", "os", "pathlib", "re", "stat", "typing", "uuid", "zipfile", "zlib",
 }
 
 
@@ -209,7 +210,8 @@ def postgres_fixture():
                          "0003_paper_events.sql", "0004_paper_authority.sql",
                          "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
                          "0007_paper_bound_admission.sql", "0008_paper_locked_risk.sql",
-                         "0009_paper_fill_identity.sql"):
+                         "0009_paper_fill_identity.sql", "0010_paper_risk_snapshot.sql",
+                         "0011_paper_recovery_journal.sql"):
             migration = ROOT / "database" / "migrations" / filename
             run([psql, "-X", "-w", "-qAt", "-h", sock, "-p", "5432",
                  "-U", "paper_isolation_fixture", "-d", "postgres",
@@ -252,6 +254,10 @@ def postgres_fixture():
             "SET ROLE ai_quant_paper_position_recorder",
             "SELECT * FROM paper_ledger.bound_risk_receipts",
             "SELECT * FROM paper_ledger.position_fill_identities",
+            "SELECT * FROM paper_ledger.risk_snapshots",
+            "SELECT * FROM paper_ledger.recovery_journal",
+            "SELECT * FROM paper_ledger.read_risk_state('paper','isolation')",
+            "SET ROLE ai_quant_paper_recovery_recorder",
         )
         for attempt in attempts:
             result = sql(attempt, role, check=False)

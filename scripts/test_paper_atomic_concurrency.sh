@@ -51,7 +51,7 @@ started=1
 query=("${clean[@]}" "$psql" -X -w -qAt -h "$root/socket" -p 5432 -U paper_fixture -d postgres -v ON_ERROR_STOP=1)
 # Include the strict candidate migration when it exists in the integrated tree;
 # the receipt identifies exactly which migrations were applied.
-for migration in "$repo"/database/migrations/000[1-9]_*.sql; do
+for migration in "$repo"/database/migrations/[0-9][0-9][0-9][0-9]_*.sql; do
     sha256sum "$migration" >>"$root/migration-hashes.txt"
     "${query[@]}" -f "$migration" >>"$root/migration.log" 2>&1
 done

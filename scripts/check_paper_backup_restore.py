@@ -1,6 +1,7 @@
 """Opt-in logical backup/restore and admission-fencing fixture (PostgreSQL 16)."""
 
 import argparse
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
@@ -21,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNER = "paper_backup_fixture"
 ADMITTER = "paper_backup_admitter"
 GROUPS = ("ai_quant_paper_mandate_admin", "ai_quant_paper_authorizer",
-          "ai_quant_paper_admitter", "ai_quant_paper_position_recorder")
+          "ai_quant_paper_admitter", "ai_quant_paper_position_recorder",
+          "ai_quant_paper_reconciler", "ai_quant_paper_risk_reader",
+          "ai_quant_paper_recovery_recorder")
 
 # Explicit baseline, not a routine that silently applies later migrations.
 MIGRATIONS = (
@@ -29,13 +32,14 @@ MIGRATIONS = (
     "0004_paper_authority.sql", "0005_paper_event_replay_bound.sql",
     "0006_paper_position_acquisition.sql", "0007_paper_bound_admission.sql",
     "0008_paper_locked_risk.sql", "0009_paper_fill_identity.sql",
+    "0010_paper_risk_snapshot.sql", "0011_paper_recovery_journal.sql",
 )
 REQUIRED = {
     "sleeves", "balances", "reservations", "settlements", "settlement_journal",
     "event_inbox", "mandates", "authority_state", "mandate_revocations",
     "authorizations", "authorization_consumptions", "authorization_receipts",
     "position_acquisitions", "position_balances", "bound_risk_receipts",
-    "position_fill_identities",
+    "position_fill_identities", "risk_snapshots", "recovery_journal",
 }
 
 
@@ -192,9 +196,13 @@ def seed(cluster):
     from ai_quant.paper_event_replay import encode_event, replay_order
     from ai_quant.paper_lifecycle import FillEvent, FinalizeEvent
     from ai_quant.paper_workflow import FixtureRequest, _admit, candidate_intent_wire
+    from ai_quant.paper_recovery import RecoveryIntent, RecoveryEvent, RecoveryKind
+    from ai_quant.recovery_wire import serialize_recovery_event
 
     d = Decimal
     pending_statement = None
+    unresolved_statement = None
+    recovery_intent = None
     for suffix in ("settled", "reserved", "unconsumed"):
         sleeve = "backup-" + suffix
         scope = Scope(sleeve, Environment.PAPER)
@@ -230,6 +238,29 @@ def seed(cluster):
             continue
         require(cluster.sql(consume, login=ADMITTER) == "t", "Fixture admission")
         if suffix != "settled":
+            # A separate sleeve contains a committed unresolved hypothetical
+            # recovery attempt; its cash and immutable journal must survive.
+            recovery = RecoveryIntent(decision.intent, req.instrument, str(uuid4()))
+            event = RecoveryEvent(str(uuid4()),scope,req.order_id,recovery.intent_digest,
+                                  1,now+timedelta(seconds=1),RecoveryKind.ATTEMPT_RECORDED)
+            raw = serialize_recovery_event(event).decode()
+            args = ",".join(map(literal,(sleeve,req.order_id,digest)))
+            require(cluster.role_sql(GROUPS[6],
+                f"SELECT paper_ledger.append_recovery_record('paper',{args},{commitment},"
+                f"{literal(recovery.intent_digest)},NULL,{literal(raw)})") == "t",
+                "Fixture recovery event")
+            recovery_intent = recovery
+            later = replace(req,order_id=str(uuid4()),proposal=replace(req.proposal,
+                    proposal_id="later",quantity=d("1")),snapshot=replace(req.snapshot,
+                    available_cash_aud=d("959"),committed_capital_aud=d("41"),
+                    open_planned_risk_aud=d("5")))
+            next_decision = _admit(later)
+            next_binding=",".join(map(literal,(sleeve,str(uuid4()),later.order_id,next_decision.intent_digest)))
+            require(cluster.role_sql(GROUPS[1],
+                f"SELECT paper_ledger.authorize_intent('paper',{next_binding},1,1,"
+                f"{expiry},{next_decision.risk.cash_commitment_aud})")=="t","Fixture pending recovery grant")
+            unresolved_statement=(f"SELECT paper_ledger.consume_bound_authorization('paper',{next_binding},"
+                   f"1,1,{next_decision.risk.cash_commitment_aud},{literal(candidate_intent_wire(later).decode())})")
             continue
         fill = FillEvent(str(uuid4()), scope, req.order_id, 1, now+timedelta(seconds=1),
                          "fill", d("2"), d("19"), d("0.5"))
@@ -253,8 +284,18 @@ def seed(cluster):
         args = ",".join(map(literal, (sleeve, req.order_id, receipt.settlement_event_id, wire)))
         require(cluster.role_sql(GROUPS[3], f"SELECT paper_ledger.acquire_position('paper',{args})")
                 == "t", "Fixture position")
-    require(pending_statement is not None, "Missing pending grant")
-    return pending_statement
+        state=json.loads(cluster.role_sql(GROUPS[4],
+            f"SELECT row_to_json(s)::text FROM paper_ledger.read_risk_state('paper',{literal(sleeve)}) s"))
+        require(state["complete"] is True, "Settled ledger snapshot incomplete")
+        observed=cluster.sql("SELECT clock_timestamp()")
+        args=",".join(map(literal,(state["state_json"],state["state_digest"],"c"*64)))
+        require(cluster.role_sql(GROUPS[4],
+             f"SELECT paper_ledger.record_risk_snapshot('paper',{literal(sleeve)},'backup-snapshot',"
+             f"1,{state['state_revision']},{literal(observed)}::timestamptz,"
+             f"{literal(observed)}::timestamptz+interval '60 seconds',{args},false,0)")=="t",
+             "Fixture risk snapshot")
+    require(pending_statement is not None and unresolved_statement is not None and recovery_intent is not None, "Missing pending/recovery fixture")
+    return pending_statement, unresolved_statement, recovery_intent
 
 
 def check_fixture():
@@ -281,11 +322,11 @@ def check_fixture():
             migration_hashes[name] = hashlib.sha256(raw).hexdigest()
             source.sql(raw.decode())
         source.admission_login(True)
-        pending = seed(source)
+        pending, unresolved, recovery_intent = seed(source)
         cutoff = source.sql("SELECT clock_timestamp()")
         expected = source.snapshot()
         for name in ("bound_risk_receipts", "settlements", "event_inbox", "position_acquisitions",
-                     "position_fill_identities", "authorization_consumptions"):
+                     "position_fill_identities", "authorization_consumptions", "risk_snapshots", "recovery_journal"):
             require(expected[name]["count"] > 0, f"Empty required seeded relation: {name}")
         before = source.sql("SELECT sleeve_id,available_cash_aud,reserved_cash_aud,"
                             "consumed_cash_aud,reservation_count FROM paper_ledger.balances ORDER BY sleeve_id")
@@ -342,6 +383,16 @@ def check_fixture():
         require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
                 "Mismatched reconciliation did not leave admission fenced")
         reconciliation_gate(expected, actual)
+        from ai_quant.paper_recovery import RecoveryStatus, replay_recovery
+        from ai_quant.recovery_wire import parse_recovery_event
+        recovery_rows = dest.role_sql(GROUPS[6],
+            "SELECT record_json FROM paper_ledger.recovery_journal "
+            "WHERE sleeve_id='backup-reserved' ORDER BY sequence").splitlines()
+        restored_recovery=replay_recovery(recovery_intent,
+            (parse_recovery_event(row.encode()) for row in recovery_rows))
+        require(restored_recovery.status is RecoveryStatus.UNKNOWN and
+            restored_recovery.retained_commitment_aud == Decimal("41") and not restored_recovery.can_resubmit,
+            "Restored unresolved recovery state differs")
         require(dest.sql("SELECT sleeve_id,available_cash_aud,reserved_cash_aud,"
                          "consumed_cash_aud,reservation_count FROM paper_ledger.balances ORDER BY sleeve_id")
                 == before, "Restored balances mismatch")
@@ -357,6 +408,9 @@ def check_fixture():
         # The gate is a test orchestration boundary, not a production recovery interlock.
         dest.sql(f"ALTER ROLE {ADMITTER} LOGIN")
         gate_elapsed = time.monotonic() - start
+        denied=dest.query(unresolved,login=ADMITTER,check=False)
+        require(denied.returncode != 0 and "unresolved recovery journal" in denied.stderr,
+                "Reconciled restore must preserve unknown-sleeve admission fence")
         require(dest.sql(pending, login=ADMITTER) == "t", "Post-reconciliation admission")
         require(dest.sql(pending, login=ADMITTER) == "f", "Post-restore idempotency")
         rto = time.monotonic() - start
@@ -367,6 +421,7 @@ def check_fixture():
         print(f"Backup bytes={receipt['bytes']} sha256={receipt['sha256']}")
         print(f"Dump seconds={backup_elapsed:.6f}; gate-ready seconds={gate_elapsed:.6f}; "
               f"fixture RTO seconds={rto:.6f}; quiescent RPO lost committed transactions=0")
+        print("Unknown recovery journal restored and still fenced; independent reconciled sleeve admitted once" )
         print("Admission denied before reconciliation; enabled only after exact evidence; retry idempotent")
     finally:
         try:

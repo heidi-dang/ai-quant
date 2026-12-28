@@ -284,8 +284,8 @@ BEGIN
             INTO recovery_hash FROM paper_ledger.recovery_journal j
             WHERE j.environment=p_environment AND j.sleeve_id=p_sleeve_id;
         recovery_unresolved:=EXISTS(SELECT 1 FROM paper_ledger.recovery_journal j
-            LEFT JOIN paper_ledger.settlements t USING(environment,sleeve_id,reservation_id)
-            WHERE j.environment=p_environment AND j.sleeve_id=p_sleeve_id AND t.reservation_id IS NULL);
+            LEFT JOIN paper_ledger.settlements settled_row USING(environment,sleeve_id,reservation_id)
+            WHERE j.environment=p_environment AND j.sleeve_id=p_sleeve_id AND settled_row.reservation_id IS NULL);
         IF recovery_unresolved THEN
             reasons:=reasons||jsonb_build_array(jsonb_build_object('reason','unresolved_recovery_journal'));
         END IF;

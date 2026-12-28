@@ -20,7 +20,7 @@ RECEIPT = DOCS / "evidence/G11-PAPER-20261228.json"
 SCOPE = "synthetic local paper reservations and revocations only"
 SHA = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
-MIGRATION = re.compile(r"000[1-9]_[a-z_]+\.sql")
+MIGRATION = re.compile(r"\d{4}_[a-z_]+\.sql")
 SCHEDULES = {"".join(order) for order in permutations("ABR")}
 ROW_FIELDS = {"a", "accepted", "actual_lock_wait", "b", "balance", "capital", "cash",
               "expected", "index", "observed", "replays_checked", "room", "schedule",
@@ -180,9 +180,9 @@ def validate_receipt(raw, migrations):
         digest(value)
     require(len(set(lane_hashes.values())) == lanes, "Duplicate lane evidence hashes")
     hashes = receipt["migration_sha256"]
-    require(type(hashes) is dict and len(hashes) == 9
+    require(type(hashes) is dict and 9 <= len(hashes) <= 9999
             and all(MIGRATION.fullmatch(name) for name in hashes)
-            and {name[:4] for name in hashes} == {f"{i:04}" for i in range(1,10)},
+            and {name[:4] for name in hashes} == {f"{i:04}" for i in range(1,len(hashes)+1)},
             "Migration inventory mismatch")
     require(hashes.keys() == migrations.keys(), "Pinned migration inventory does not match source")
     for name, value in hashes.items():
@@ -258,9 +258,9 @@ def validate_lanes(receipt, lane_bytes):
             and dict(outcomes)==receipt["accepted_per_case"], "Lane aggregate distribution mismatch")
 
 
-def migration_bytes():
+def migration_bytes(max_number=9):
     return {path.name:path.read_bytes() for path in (ROOT/"database/migrations").glob("*.sql")
-            if MIGRATION.fullmatch(path.name)}
+            if MIGRATION.fullmatch(path.name) and 1 <= int(path.name[:4]) <= max_number}
 
 
 class RoadmapEvidenceTests(unittest.TestCase):
@@ -276,18 +276,24 @@ class RoadmapEvidenceTests(unittest.TestCase):
         self.assertEqual(len(set(row[0] for row in rows)),144)
         receipt=validate_receipt(RECEIPT.read_bytes(),migration_bytes())
         accepted=[row for row in rows if row[2]=="Accepted"]
-        self.assertEqual({row[0] for row in accepted},{receipt["gate"],receipt["package"]})
-        for identity,_,_,detail in accepted:
+        g11_rows=[row for row in accepted if row[0] in {receipt["gate"],receipt["package"]}]
+        self.assertEqual({row[0] for row in g11_rows},{receipt["gate"],receipt["package"]})
+        for identity,_,_,detail in g11_rows:
             with self.subTest(identity=identity):
                 self.assertIn("Paper scope",detail)
                 self.assertIn(receipt["candidate"][:7],detail)
                 self.assertIn("evidence/G11-PAPER-20261228.json",detail)
         # One measurement supports two distinct roadmap categories, not two
         # separate experiments or full project qualification.
-        links=[match for row in accepted for match in re.findall(
+        links=[match for row in g11_rows for match in re.findall(
             r"\[receipt\]\((evidence/[^)]+)\)",row[3])]
         self.assertEqual(len(links),2)
         self.assertEqual(set(links),{"evidence/G11-PAPER-20261228.json"})
+        for identity,_,_,detail in accepted:
+            self.assertIn("scope",detail.lower())
+            paths=re.findall(r"\[receipt\]\((evidence/[^)]+)\)",detail)
+            self.assertTrue(paths,identity)
+            self.assertTrue(all((DOCS/path).is_file() for path in paths),identity)
 
     def test_receipt_hashes_and_historical_candidate(self):
         receipt=validate_receipt(RECEIPT.read_bytes(),migration_bytes())
