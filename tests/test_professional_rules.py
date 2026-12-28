@@ -1,7 +1,7 @@
 """Exact synthetic professional-rule fixture checks, not release qualification."""
 
 from dataclasses import FrozenInstanceError, replace
-from datetime import timedelta
+from datetime import timedelta, timezone
 from decimal import Decimal, localcontext
 from fractions import Fraction
 import unittest
@@ -13,7 +13,7 @@ from ai_quant.domain import Environment, Scope
 from ai_quant.paper_valuation import InstrumentForm
 from ai_quant.professional_rules import (
     EvidenceStatus, GapEvidence, OutcomeKind, OutcomeScenario, PaperRuleRequest,
-    ProbabilityEvidence, RuleApplicability, RuleId, RuleMetric, RuleStatus, ScenarioEvidence,
+    ProbabilityEvidence, RuleApplicability, RuleId, RuleMetric, RuleReport, RuleStatus, ScenarioEvidence,
     RULEBOOK, RULEBOOK_SHA256, evaluate_professional_rules, verify_rule_report,
 )
 from tests.test_paper_exposure import fixture, pending, proposal, MANDATE, SCOPE, T
@@ -366,3 +366,59 @@ class IndependentEvidenceRegressionTests(unittest.TestCase):
                 evaluate(**kwargs)
         with self.assertRaises(TypeError):
             evaluate_professional_rules(object())
+
+
+class ReportContextTests(unittest.TestCase):
+    def test_report_explicit_scope_and_checked_time_match_validated_request(self):
+        report = evaluate()
+        self.assertEqual(report.schema_version, 1)
+        self.assertEqual(report.scope, REQUEST.scope)
+        self.assertEqual(report.checked_at, REQUEST.checked_at)
+        self.assertIs(report.checked_at.tzinfo, timezone.utc)
+        later = evaluate(replace(REQUEST, checked_at=T + timedelta(seconds=1)))
+        self.assertEqual(later.checked_at, T + timedelta(seconds=1))
+        self.assertNotEqual(later.sha256, report.sha256)
+        denied_scope = Scope("other", Environment.DEMO)
+        denied = evaluate(replace(REQUEST, scope=denied_scope))
+        self.assertEqual(denied.scope, denied_scope)
+        self.assertFalse(denied.hard_rules_pass)
+        self.assertFalse(denied.actionable)
+        self.assertEqual(denied.receipt(RuleId.PR24).status, RuleStatus.FAIL)
+
+    def test_scope_time_and_report_schema_are_strictly_required(self):
+        report = evaluate()
+        for changes in (
+            {"scope": None}, {"scope": "paper"}, {"checked_at": None},
+            {"checked_at": T.replace(tzinfo=None)},
+            {"checked_at": T.astimezone(timezone(timedelta(hours=1)))},
+            {"schema_version": True}, {"schema_version": 2},
+        ):
+            with self.subTest(changes=changes), self.assertRaises((TypeError, ValueError)):
+                replace(report, **changes)
+        with self.assertRaises(TypeError):
+            RuleReport(report.rulebook_version, report.rulebook_sha256, report.context_sha256,
+                       report.form, report.receipts)
+
+    def test_independent_report_digest_binds_scope_and_checked_time_without_changing_catalog(self):
+        report = evaluate()
+        legacy = {
+            "version": report.rulebook_version, "rulebook_sha256": report.rulebook_sha256,
+            "context_sha256": report.context_sha256, "form": report.form.value,
+            "receipts": [row.to_dict() for row in report.receipts], "disposition": "research_only",
+        }
+        body = dict(legacy, schema_version=1, kind="professional_rule_report",
+                    scope={"sleeve": SCOPE.sleeve, "environment": "paper"},
+                    checked_at=T.isoformat(timespec="microseconds").replace("+00:00", "Z"))
+        oracle = sha256(json.dumps(body, sort_keys=True, separators=(",", ":"),
+                                   ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual(report.sha256, oracle)
+        self.assertEqual(report.rulebook_sha256,
+                         "3155ec678f5331bbec6165e0b4434dac4989d98cdcd0ca087bb6a27993f78978")
+        self.assertFalse(verify_rule_report(report, expected_report_digest=canonical_hash(legacy),
+                                            expected_context_digest=report.context_sha256))
+        for changes in ({"scope": Scope("other", Environment.PAPER)},
+                        {"checked_at": T + timedelta(seconds=1)}):
+            altered = replace(report, **changes)
+            self.assertNotEqual(altered.sha256, report.sha256)
+            self.assertFalse(verify_rule_report(altered, expected_report_digest=report.sha256,
+                                                expected_context_digest=report.context_sha256))
