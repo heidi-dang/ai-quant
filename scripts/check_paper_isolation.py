@@ -18,12 +18,19 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RESEARCH = ("__init__", "domain", "contracts", "source_policy", "dataset_manifest",
-            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline", "research_validation", "research_metrics", "source_lineage", "binance_archive", "tool_policy")
-AUTHORITY = ("risk", "paper_candidate", "paper_lifecycle",
-             "paper_postgres", "paper_workflow", "paper_durable", "paper_authorized",
-             "paper_mandate", "paper_positions", "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal", "paper_valuation", "paper_recovery",
-             "recovery_wire", "paper_recovery_store")
+RESEARCH = (
+    "__init__", "domain", "contracts", "source_policy", "dataset_manifest",
+    "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline",
+    "research_validation", "research_metrics", "source_lineage", "binance_archive",
+    "tool_policy", "paper_orderbook", "research_jobs",
+)
+AUTHORITY = (
+    "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
+    "paper_durable", "paper_authorized", "paper_mandate", "paper_positions",
+    "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal",
+    "paper_valuation", "paper_recovery", "recovery_wire", "paper_recovery_store",
+    "paper_event_replay", "event_wire", "professional_rules",
+)
 STANDARD = {
     "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
     "io", "os", "pathlib", "re", "stat", "typing", "uuid", "zipfile", "zlib",
@@ -121,6 +128,14 @@ def child(package, use_kernel):
     from ai_quant.market_data import ReplayPolicy, SyntheticStream, SyntheticTrade, replay_trades
     from ai_quant.paper_bars import aggregate_bars
     from ai_quant.research_baseline import BaselinePlan, BaselineStatus, evaluate_baselines
+    from ai_quant.contracts import SpotInstrument
+    from ai_quant.domain import Environment, Scope
+    from ai_quant.paper_orderbook import (
+        BookDelta, BookLevel, BookPolicy, BookRecovery, BookSide, BookSnapshot, LevelChange,
+    )
+    from ai_quant.research_jobs import (
+        JobEvent, JobEventKind, JobKind, JobStatus, ResearchRequest, replay_job,
+    )
 
     require(not LIVE_TRADING_ENABLED and not RELEASE_QUALIFIED, "Unsafe release flags")
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -143,6 +158,47 @@ def child(package, use_kernel):
     require(result.status is BaselineStatus.COMPLETE and result.long_net_pnl_aud == Decimal("0.1"),
             "Isolated synthetic research baseline failed")
     print("Isolated synthetic research baseline verified")
+
+    instrument = SpotInstrument("synthetic-isolation", "COIN", "AUD", 2, 3,
+                                Decimal("0.01"), Decimal("0.001"), Decimal("0.01"),
+                                Decimal("100"), Decimal("1"))
+    policy = BookPolicy(4, 8, 3, timedelta(seconds=2), timedelta(seconds=5))
+    book = BookRecovery(instrument, policy, epoch=1, started_at=t0)
+    snap = BookSnapshot(instrument, 1, 100, t0, t0 + timedelta(seconds=1),
+                        (BookLevel(Decimal("10"), Decimal("2")),),
+                        (BookLevel(Decimal("10.02"), Decimal("1")),))
+    require(not book.apply(snap, as_of=t0 + timedelta(seconds=1)).usable,
+            "Snapshot without contiguous delta unexpectedly usable")
+    delta = BookDelta(instrument, 1, 101, t0 + timedelta(seconds=1),
+                      t0 + timedelta(seconds=2),
+                      (LevelChange(BookSide.BID, Decimal("10"), Decimal("1.5")),))
+    view = book.apply(delta, as_of=t0 + timedelta(seconds=2))
+    require(view.usable and view.bids[0].quantity_base == Decimal("1.5"),
+            "Isolated synthetic book recovery failed")
+    print("Isolated synthetic snapshot-plus-delta verified")
+
+    request = ResearchRequest(
+        "00000000-0000-0000-0000-000000000064", "fixture-owner",
+        Scope("isolation", Environment.HISTORICAL), JobKind.BASELINE,
+        result.bar_series_sha256, result.plan_sha256, "isolation-baseline",
+        t0, t0 + timedelta(seconds=30), 10, 2,
+    )
+    claim = JobEvent(
+        "00000000-0000-0000-0000-000000000065", request.job_id,
+        request.request_digest, 1, t0 + timedelta(seconds=1), JobEventKind.CLAIM,
+        "fixture-worker", 1,
+    )
+    complete = JobEvent(
+        "00000000-0000-0000-0000-000000000066", request.job_id,
+        request.request_digest, 2, t0 + timedelta(seconds=2), JobEventKind.COMPLETE,
+        "fixture-worker", 1, result.provenance_sha256,
+    )
+    job = replay_job(request, (claim, complete, complete), now=t0 + timedelta(seconds=3))
+    require(job.status is JobStatus.SUCCEEDED and len(job.journal) == 2
+            and job.publication is not None
+            and job.publication.artifact_digest == result.provenance_sha256,
+            "Isolated synthetic research job replay failed")
+    print("Isolated synthetic fenced research job verified")
 
 
 def clean_env(root):
@@ -211,7 +267,7 @@ def postgres_fixture():
                          "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
                          "0007_paper_bound_admission.sql", "0008_paper_locked_risk.sql",
                          "0009_paper_fill_identity.sql", "0010_paper_risk_snapshot.sql",
-                         "0011_paper_recovery_journal.sql"):
+                         "0011_paper_recovery_journal.sql", "0012_paper_reconciled_admission.sql"):
             migration = ROOT / "database" / "migrations" / filename
             run([psql, "-X", "-w", "-qAt", "-h", sock, "-p", "5432",
                  "-U", "paper_isolation_fixture", "-d", "postgres",
@@ -258,6 +314,14 @@ def postgres_fixture():
             "SELECT * FROM paper_ledger.recovery_journal",
             "SELECT * FROM paper_ledger.read_risk_state('paper','isolation')",
             "SET ROLE ai_quant_paper_recovery_recorder",
+            "SELECT * FROM paper_ledger.reconciled_admission_receipts",
+            "UPDATE paper_ledger.reconciled_admission_receipts SET commitment_aud=0",
+            "DELETE FROM paper_ledger.reconciled_admission_receipts",
+            "TRUNCATE paper_ledger.reconciled_admission_receipts",
+            "SET ROLE ai_quant_paper_reconciled_admitter",
+            "SELECT paper_ledger.consume_reconciled_authorization("
+            "'paper','isolation','auth','intent',repeat('a',64),1,1,1,'{}',"
+            "'snapshot',1,1,repeat('b',64))",
         )
         for attempt in attempts:
             result = sql(attempt, role, check=False)
@@ -270,8 +334,11 @@ def postgres_fixture():
                 "Unauthorized attempt created a settlement")
         require(sql("SELECT count(*) FROM paper_ledger.event_inbox").stdout.strip() == "0",
                 "Unauthorized attempt appended an event")
+        require(sql("SELECT count(*) FROM paper_ledger.reconciled_admission_receipts")
+                .stdout.strip() == "0",
+                "Unauthorized attempt created a reconciled admission receipt")
         print(f"PostgreSQL private socket fixture: {len(attempts)} SQL privilege denials (42501)")
-        print("Fixture balance, reservations, settlements and events unchanged")
+        print("Fixture balance, reservations, settlements, events and reconciled admission receipts unchanged")
     finally:
         status = run([bin_dir / "pg_ctl", "-D", data, "status"], check=False)
         if status.returncode == 0:
