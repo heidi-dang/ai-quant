@@ -63,3 +63,16 @@ Local integrated verification on Python 3.12.3: **161 tests discovered; 132 offl
 These are synthetic acquisition and terminal-settlement tests only. Individual fill event persistence, durable per-order intermediate state, authenticated reconciliation, complete position/valuation/P&L accounting, authoritative database roles, cross-process risk and mandate fencing, and real market-data and execution qualification remain open. The Python 3.13 driver/SQL tests are part of CI; they were not run on the local Python 3.12 host.
 
 No complete release gate is claimed from these partial results. Live trading and release qualification remain disabled.
+
+## Parallel sprint 03
+
+This sprint adds the first offline exchange-shaped data adapter and strengthens financial evidence persistence. It deliberately does not connect to an exchange.
+
+- [Market-data qualification](MARKET_DATA_QUALIFICATION.md) reviews Kraken and OKX official Australian-region terms and technical documentation. Actual collection, retention, external sharing and research/training rights have not all been established for the intended use. Real endpoints remain disabled until the relevant purpose is qualified. The Kraken-shaped adapter normalizes project-authored fictional trade pages only; cursor and trade identifiers are preserved without inventing gapless sequence semantics.
+- The versioned source policy separates purpose-specific data rights from exchange/account eligibility. Missing, mismatched, expired, revoked and external records fail closed. A synthetic Kraken research admission binds the normalized evidence to the current rights receipt.
+- Bounded canonical event-wire ingestion rejects duplicate JSON keys, noncanonical encodings, excessive sizes, malformed or tampered records. Independent review also fixed observation-order reversal, mutable payload decoding, unbounded replay and off-tick/off-lot fixture fills.
+- Migration 0003 persists an immutable, contiguous, digest-bound paper event inbox. The driver workflow can reconnect, rebuild a recorded partial-fill prefix, reject unfinished settlement, append final evidence and settle exactly once under the scope-row lock. Invalid prefixes leave the inbox and commitment unchanged. No event insertion by itself releases cash.
+
+Local integrated verification: **218 tests discovered; 174 offline tests passed, 39 isolated PostgreSQL migration tests passed, and five optional-driver paper workflow tests passed.** All three migration suites ran on PostgreSQL 16.16, and five committed data snapshots (reservations, settlements, journal projection, events and balances) matched after a private database restart. All added adversarial regressions passed after the integration fixes. No real market feed, credentials, account or global database service was accessed or enabled.
+
+The next market integration step requires verified permission for the intended data purpose, not just a technically reachable public API. Actual source ingestion, long-term storage/replay, training rights, accountability roles, connected exchange/demo eligibility and complete live readiness remain unqualified. Paper execution remains synthetic; no real-money capability has been added.
