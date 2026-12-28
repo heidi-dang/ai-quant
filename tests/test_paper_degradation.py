@@ -85,3 +85,30 @@ class DegradationTests(unittest.TestCase):
                         {"eligibility_digest":"bad"}):
             with self.subTest(changes=changes),self.assertRaises((ValueError,TypeError)):
                 replace(E,**changes)
+
+    def test_typed_context_and_external_mode_never_qualified(self):
+        from ai_quant.domain import Environment
+        with self.assertRaises(TypeError):
+            evaluate(registry=None)
+        for environment in (Environment.DEMO,Environment.SUPERVISED_LIVE):
+            scope=replace(S,environment=environment)
+            evidence=replace(E,scope=scope)
+            result=evaluate(evidence,scope=scope)
+            self.assertEqual(result.reasons,(CapabilityReason.EXTERNAL_UNQUALIFIED,))
+            self.assertFalse(result.local_monitoring)
+            self.assertFalse(result.reduction_review_ready)
+            self.assertFalse(result.actionable)
+            self.assertFalse(result.cancel_protection)
+
+    def test_full_health_matrix_independent_expected_review_flags(self):
+        from itertools import product
+        fields=("dot","market","risk","rights","ledger","venue")
+        for states in product((GOOD,BAD,UNKNOWN),repeat=len(fields)):
+            evidence=replace(E,**dict(zip(fields,states)))
+            result=evaluate(evidence)
+            self.assertTrue(result.local_monitoring)
+            self.assertEqual(result.entry_review_ready,all(s is GOOD for s in states))
+            self.assertEqual(result.research_ready,states[1] is GOOD and states[3] is GOOD)
+            self.assertEqual(result.reduction_review_ready,states[4] is GOOD and states[5] is GOOD)
+            self.assertFalse(result.actionable)
+            self.assertFalse(result.cancel_protection)

@@ -80,3 +80,16 @@ class EligibilityTests(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises((TypeError,ValueError)):
                 replace(obj,**changes)
         with self.assertRaises(ValueError): assess_eligibility(EligibilityRegistry((R,)),S,terms_revision=R.terms_revision,expected_version=1,expected_digest="bad",now=T)
+
+    def test_record_and_registry_explicit_types_and_bounds(self):
+        for obj,changes in ((S,{"entity":""}),(S,{"account_id":"x"*65}),
+                            (R,{"scope":None}),(R,{"status":"verified"}),
+                            (R,{"version":10001}),(R,{"terms_revision":""}),
+                            (R,{"expires_at":T+timedelta(days=367)})):
+            with self.subTest(changes=changes),self.assertRaises((ValueError,TypeError)):
+                replace(obj,**changes)
+        for rows in ([R],(R,)*10001,(None,)):
+            with self.subTest(length=len(rows)),self.assertRaises((ValueError,TypeError)):
+                EligibilityRegistry(rows)
+        with self.assertRaises(TypeError):
+            assess(None)

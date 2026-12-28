@@ -224,6 +224,66 @@ class DriftTests(unittest.TestCase):
         self.assertEqual(result.status,DriftStatus.ABSTAIN)
         self.assertIn(DriftReason.CONTEXT_MISMATCH,result.reasons)
 
+    def test_invalid_feature_control_and_histogram_dimensions(self):
+        plan,ref,current,records=material()
+        control=plan.features[0]
+        for changes in ({"feature_id":""},{"edges":[]},{"edges":()},
+                        {"edges":tuple(D(i) for i in range(33))},
+                        {"edges":(D("1"),D("1"))},{"edges":(1,)},
+                        {"edges":(D("-0"),)},{"max_total_variation":D("1.01")}):
+            with self.subTest(changes=changes), self.assertRaises((ValueError,TypeError)):
+                replace(control,**changes)
+        for a,b in (((),()),((1,),()),((True,),(1,)),((0,),(1,)),
+                    ((4096,1),(1,1)),((1,),[1])):
+            with self.subTest(a=a,b=b),self.assertRaises(ValueError):
+                total_variation(a,b)
+
+    def test_observation_and_window_required_data(self):
+        plan,ref,current,records=material()
+        row=current.observations[0]
+        for changes in ({"sample_id":"x"*65},{"feature_observed_at":row.label_due_at},
+                        {"label_due_at":row.decision_at},{"features":()},
+                        {"features":[D("1")]},{"probability":D("1.01")},
+                        {"outcome":None},{"outcome":1},{"outcome_observed_at":None}):
+            with self.subTest(changes=changes),self.assertRaises((ValueError,TypeError)):
+                replace(row,**changes)
+        for changes in ({"scope":Scope("monitor",Environment.PAPER)},
+                        {"model_sha256":"bad"},{"start":current.end},
+                        {"observations":()},{"observations":list(current.observations)},
+                        {"observations":(row,)*4097},
+                        {"observations":(row,row)}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(current,**changes)
+
+    def test_plan_rejects_malformed_controls_and_chronology(self):
+        plan,ref,current,records=material()
+        wrong_scope=replace(plan.rights_requests[0].scope,source_id="fixture-other")
+        for changes in ({"features":()},{"features":plan.features*2},
+                        {"rights_requests":tuple(reversed(plan.rights_requests))},
+                        {"rights_requests":tuple(replace(r,scope=wrong_scope) for r in plan.rights_requests)},
+                        {"registered_at":plan.current_start},
+                        {"max_observation_age":timedelta(days=8)},
+                        {"min_feature_support":True},{"min_mature_support":4097}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(plan,**changes)
+        with self.assertRaises(TypeError):
+            inspect(plan=None)
+        with self.assertRaises(ValueError):
+            inspect(expected_plan_sha256="bad")
+
+    def test_duplicate_feature_alerts_are_single_reasons(self):
+        plan,ref,current,records=material((None,None,"3","3"))
+        ref=replace(ref,observations=tuple(replace(row,features=row.features*2) for row in ref.observations))
+        current=replace(current,observations=tuple(replace(row,features=row.features*2) for row in current.observations))
+        plan=replace(plan,reference_sha256=ref.sha256,
+                     features=(plan.features[0],replace(plan.features[0],feature_id="second")))
+        report=inspect((plan,ref,current,records))
+        self.assertEqual(report.status,DriftStatus.SUSPENDED)
+        for reason in (DriftReason.FEATURE_SHIFT,DriftReason.FEATURE_MISSINGNESS):
+            self.assertEqual(report.reasons.count(reason),1)
+        self.assertEqual([f.total_variation for f in report.features],[Fraction(1,2)]*2)
+
+
 
 if __name__=="__main__":
     unittest.main()
