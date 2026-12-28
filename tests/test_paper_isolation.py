@@ -19,7 +19,8 @@ class PaperIsolationTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Research fixture replay verified", result.stdout)
-        self.assertIn("Authoritative mutation imports denied: 6", result.stdout)
+        self.assertIn("Isolated synthetic research baseline verified", result.stdout)
+        self.assertIn("Authoritative mutation imports denied: 9", result.stdout)
         self.assertIn("Socket creation blocked by Python audit hook", result.stdout)
         self.assertIn("Production isolation remains unqualified", result.stdout)
 

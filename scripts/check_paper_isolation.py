@@ -19,9 +19,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ("__init__", "domain", "contracts", "source_policy", "dataset_manifest",
-            "market_data", "market_admission", "kraken_public", "paper_bars")
+            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline")
 AUTHORITY = ("risk", "paper_candidate", "paper_lifecycle",
-             "paper_postgres", "paper_workflow", "paper_durable")
+             "paper_postgres", "paper_workflow", "paper_durable", "paper_authorized",
+             "paper_mandate", "paper_positions")
 STANDARD = {
     "dataclasses", "datetime", "decimal", "enum", "hashlib", "hmac", "json",
     "os", "pathlib", "re", "stat", "typing", "uuid",
@@ -118,6 +119,7 @@ def child(package, use_kernel):
     from ai_quant import LIVE_TRADING_ENABLED, RELEASE_QUALIFIED
     from ai_quant.market_data import ReplayPolicy, SyntheticStream, SyntheticTrade, replay_trades
     from ai_quant.paper_bars import aggregate_bars
+    from ai_quant.research_baseline import BaselinePlan, BaselineStatus, evaluate_baselines
 
     require(not LIVE_TRADING_ENABLED and not RELEASE_QUALIFIED, "Unsafe release flags")
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -125,15 +127,21 @@ def child(package, use_kernel):
     trades = tuple(SyntheticTrade(stream, i + 1, t0 + timedelta(seconds=sec),
                                   t0 + timedelta(seconds=sec + 1), Decimal(price),
                                   Decimal("0.1"))
-                   for i, (sec, price) in enumerate(((-1, "10"), (0, "12"), (10, "13"))))
-    replay = replay_trades(stream, trades, first_sequence=1, last_sequence=3,
-                           as_of=t0 + timedelta(seconds=13),
+                   for i, (sec, price) in enumerate(((-1, "10"), (0, "12"), (10, "13"), (20, "14"))))
+    replay = replay_trades(stream, trades, first_sequence=1, last_sequence=4,
+                           as_of=t0 + timedelta(seconds=23),
                            policy=ReplayPolicy(timedelta(seconds=2), timedelta(seconds=10)))
-    bars = aggregate_bars(replay, start=t0, end=t0 + timedelta(seconds=10),
+    bars = aggregate_bars(replay, start=t0, end=t0 + timedelta(seconds=20),
                           interval=timedelta(seconds=10))
-    require(len(bars.bars) == 1 and bars.bars[0].close == Decimal("12"),
+    require(len(bars.bars) == 2 and bars.bars[0].close == Decimal("12"),
             "Research fixture replay failed")
     print("Research fixture replay verified")
+    plan = BaselinePlan(t0 - timedelta(seconds=1), t0, t0 + timedelta(seconds=20),
+                        timedelta(seconds=10), Decimal("100"), Decimal("0.1"), 0, 0)
+    result = evaluate_baselines(bars, replay, plan)
+    require(result.status is BaselineStatus.COMPLETE and result.long_net_pnl_aud == Decimal("0.1"),
+            "Isolated synthetic research baseline failed")
+    print("Isolated synthetic research baseline verified")
 
 
 def clean_env(root):
@@ -198,7 +206,8 @@ def postgres_fixture():
                    "-c unix_socket_permissions=0700 -c port=5432 -c timezone=UTC",
              "-w", "start"])
         for filename in ("0001_paper_ledger.sql", "0002_paper_settlement.sql",
-                         "0003_paper_events.sql"):
+                         "0003_paper_events.sql", "0004_paper_authority.sql",
+                         "0005_paper_event_replay_bound.sql"):
             migration = ROOT / "database" / "migrations" / filename
             run([psql, "-X", "-w", "-qAt", "-h", sock, "-p", "5432",
                  "-U", "paper_isolation_fixture", "-d", "postgres",
@@ -231,6 +240,10 @@ def postgres_fixture():
             "repeat('a',64),'FILLED',1,0)",
             "SELECT paper_ledger.append_event('paper','isolation','unauthorized',"
             "'{}',repeat('a',64),'{}')",
+            "SELECT paper_ledger.activate_mandate('paper','isolation',1,clock_timestamp()+interval '1 min',0.5,80,10,1)",
+            "SELECT paper_ledger.authorize_intent('paper','isolation','auth','intent',repeat('a',64),1,1,clock_timestamp()+interval '1 min',1)",
+            "SELECT paper_ledger.consume_authorization('paper','isolation','auth','intent',repeat('a',64),1,1,1)",
+            "SET ROLE ai_quant_paper_admitter",
         )
         for attempt in attempts:
             result = sql(attempt, role, check=False)
