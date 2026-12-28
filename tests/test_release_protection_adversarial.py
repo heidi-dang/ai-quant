@@ -98,7 +98,9 @@ class ProtectionAdversarialTests(unittest.TestCase):
         position=protection.make_position(confirmed_at=protection.NOW-timedelta(seconds=60))
         stop=protection.make_stop(position,observed_at=protection.NOW,
                                   expires_at=protection.NOW+timedelta(seconds=20))
-        decision=protection.assess(position,stop)
+        # A request at this boundary must not predate the fresh stop receipt.
+        request=protection.make_request(position,stop,observed_at=protection.NOW)
+        decision=protection.assess(position,stop,request)
         self.assertNotIn(ProtectionReason.STALE_EVIDENCE,decision.reasons)
         self.assertEqual(decision.hypothetical_reduce_quantity,D("5"))
         self.assertFalse(decision.actionable)
