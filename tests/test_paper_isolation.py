@@ -20,7 +20,7 @@ class PaperIsolationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Research fixture replay verified", result.stdout)
         self.assertIn("Isolated synthetic research baseline verified", result.stdout)
-        self.assertIn("Authoritative mutation imports denied: 39", result.stdout)
+        self.assertIn("Authoritative mutation imports denied: 40", result.stdout)
         self.assertIn("Isolated synthetic snapshot-plus-delta verified", result.stdout)
         self.assertIn("Isolated synthetic fenced research job verified", result.stdout)
         self.assertIn("Socket creation blocked by Python audit hook", result.stdout)

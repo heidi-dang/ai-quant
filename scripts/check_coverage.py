@@ -26,7 +26,7 @@ CRITICAL = {"contracts.py", "domain.py", "event_wire.py", "recovery_wire.py",
             "research_challenger_fixture.py", "research_simulator_parity.py", "research_dot_client.py",
             "research_instrument_stress.py", "research_okx_fixture.py", "research_model_lifecycle.py",
             "research_shadow_review.py", "research_static_view.py", "research_adaptive_pipeline.py",
-            "research_soak_fixture.py"}
+            "research_soak_fixture.py", "research_demo_workspace.py"}
 
 
 def critical(path):
