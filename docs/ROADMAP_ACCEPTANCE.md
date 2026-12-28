@@ -113,7 +113,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G04 | Market recovery | Partial | Synthetic snapshot/delta recovery, clock/sequence gaps, reconnect and malformed book tests; authenticated source and venue transport pending. |
 | G05 | Financial arithmetic | Partial | Exact synthetic money and settlement/acquisition oracles; complete FX/funding/precision pending. |
 | G06 | Model reproducibility | Partial | Synthetic indicator/regime and model evidence digest verification; actual model artifact reproducibility pending. |
-| G07 | Calibration | Partial | Training-only/holdout identity and existing metrics; independent locked OOS skill and actual calibration pending. |
+| G07 | Calibration | Partial | Synthetic training-only outcome, bootstrap uncertainty and holdout identity; independent locked OOS skill and actual calibration pending. |
 | G08 | Leakage/overfit | Partial | Causal features and synthetic preregistered trial correction/single-use holdout evidence; actual five-fold and independent durable holdout qualification pending. |
 | G09 | Twin fidelity | Partial | Synthetic depth/cash/slippage/fee estimates and paper-fill fixture; complete fidelity/authorized demo comparison pending. |
 | G10 | Invariants | Partial | Selected financial invariants and role tests, full I01–40 catalogue pending. |
@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Pending | See master roadmap acceptance criteria. |
 | G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 694 verified methods; numeric Python coverage 98.09% lines and 96.36% expanded critical branches; complete invariant/mutation qualification pending. |
+| G20 | Test adequacy | Partial | 761 verified methods; 97.93% Python lines and 95.23% expanded critical branches; six exact synthetic mutant checks, full invariant/mutation catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
