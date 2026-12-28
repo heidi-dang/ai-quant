@@ -45,3 +45,32 @@ class OpportunityIntegrityTests(unittest.TestCase):
         self.assertEqual(report.uncertainty.provenance_sha256,UNCERTAINTY.provenance_sha256)
         self.assertFalse(report.actionable)
         self.assertFalse(report.model_promoted)
+
+    def test_composed_rule_report_must_match_requested_scope_and_cutoff(self):
+        from ai_quant.domain import Environment, Scope
+        from tests.test_paper_opportunity_report import CUTOFF, REQUEST, evaluate_rules
+        with self.assertRaises(OpportunityReportError):
+            make_report(scope=Scope("other",Environment.PAPER))
+        future=evaluate_rules(replace(REQUEST,checked_at=CUTOFF+timedelta(days=1)))
+        with self.assertRaises(OpportunityReportError):
+            make_report(rule_report=future,pins=pins_for(rule_report=future))
+        boundary=evaluate_rules(replace(REQUEST,checked_at=CUTOFF))
+        report=make_report(rule_report=boundary,pins=pins_for(rule_report=boundary))
+        self.assertFalse(report.actionable)
+
+    def test_nested_receipts_use_canonical_immutable_time_and_bounded_rates(self):
+        from datetime import timezone, timedelta
+        from tests.test_paper_opportunity_report import STRATEGY
+        named_zero=timezone(timedelta(0),"fixture-UTC")
+        for name, receipt, field in (
+            ("strategy",STRATEGY,"decision_at"),
+            ("uncertainty",UNCERTAINTY,"evaluated_at"),
+            ("depth",DEPTH,"cutoff"),
+        ):
+            changed=replace(receipt,**{field:getattr(receipt,field).replace(tzinfo=named_zero)})
+            with self.subTest(receipt=name),self.assertRaises(ValueError):
+                make_report(**{name:changed})
+        for value in (Decimal("0.0000000000001"),Decimal("-0")):
+            changed=replace(UNCERTAINTY, holdout=replace(UNCERTAINTY.holdout,lower=value))
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                make_report(uncertainty=changed)

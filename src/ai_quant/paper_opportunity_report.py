@@ -6,9 +6,9 @@ caller-supplied exact SHA-256 pins, and the report is bound to a normalized
 UTC cutoff and explicit contrarian risks. Missing/unqualified and failed rule
 IDs are exposed directly for inspection.
 
-The declared report scope is caller metadata: heterogeneous component
-receipts do not all carry recoverable scope fields, so this module does not
-infer or claim cross-receipt scope equivalence. Content pins attest to fixture
+The declared report scope is bound to the rule report. Strategy, uncertainty
+and depth receipts do not carry recoverable scope fields, so this module
+does not infer or claim cross-receipt scope equivalence. Content pins attest to fixture
 values only; they do not authenticate model quality, promote a strategy, or
 create an order, authorization, reservation or trading capability.
 """
@@ -138,14 +138,22 @@ def _validate_risks(risks: tuple[ContrarianRisk, ...]) -> None:
         raise ValueError("Contrarian risks must have unique sorted identities")
 
 
+def _receipt_time(value: datetime) -> datetime:
+    # Evaluators emit canonical UTC. Retaining arbitrary tzinfo objects would
+    # make an ostensibly immutable nested receipt depend on mutable state.
+    if type(value) is not datetime or value.tzinfo is not timezone.utc or value.fold != 0:
+        raise ValueError("Nested receipt requires canonical immutable UTC timestamp")
+    return value
+
+
 def _validate_strategy(evaluation: StrategyEvaluation) -> None:
     _digest(evaluation.strategy_sha256)
     _optional_digest(evaluation.expected_strategy_sha256)
     _optional_digest(evaluation.frame_sha256)
     _optional_digest(evaluation.expected_frame_sha256)
-    decision_at = utc_time(evaluation.decision_at)
+    decision_at = _receipt_time(evaluation.decision_at)
     if evaluation.holding_since is not None:
-        holding = utc_time(evaluation.holding_since)
+        holding = _receipt_time(evaluation.holding_since)
         if holding > decision_at:
             raise ValueError("Strategy holding time cannot follow decision time")
     if type(evaluation.status) is not StrategyStatus:
@@ -182,8 +190,9 @@ def _validate_bootstrap(report: BootstrapReport) -> None:
         if value is not None:
             if type(value) is not Decimal or not value.is_finite():
                 raise TypeError("Bootstrap rates must be finite Decimal values")
-            if not Decimal(0) <= value <= Decimal(1):
-                raise ValueError("Bootstrap rate must lie in [0, 1]")
+            if (not Decimal(0) <= value <= Decimal(1) or value.is_signed()
+                    or not -12 <= value.as_tuple().exponent <= 0):
+                raise ValueError("Bootstrap rate must lie in [0, 1] with at most twelve decimal places")
     for name in ("completed_resamples", "zero_fill_resamples"):
         value = getattr(report, name)
         if type(value) is not int or value < 0:
@@ -191,12 +200,13 @@ def _validate_bootstrap(report: BootstrapReport) -> None:
 
 
 def _validate_uncertainty(receipt: UncertaintyReceipt) -> None:
-    if type(receipt.definition) is not str or not receipt.definition.strip():
+    if (type(receipt.definition) is not str or not receipt.definition.strip()
+            or len(receipt.definition) > _MAX_STATEMENT):
         raise ValueError("Explicit uncertainty definition required")
     for name in ("plan_sha256", "split_sha256", "dataset_sha256",
                  "outcomes_sha256", "provenance_sha256"):
         _digest(getattr(receipt, name))
-    utc_time(receipt.evaluated_at)
+    _receipt_time(receipt.evaluated_at)
     if type(receipt.split_status) is not ValidationStatus:
         raise TypeError("Typed validation split status required")
     _validate_support(receipt.training)
@@ -209,7 +219,7 @@ def _validate_depth(receipt: DepthCostReceipt) -> None:
         raise TypeError("Typed depth status required")
     if type(receipt.reason) is not DepthReason:
         raise TypeError("Typed depth reason required")
-    utc_time(receipt.cutoff)
+    _receipt_time(receipt.cutoff)
     for name in ("view_sha256", "plan_sha256", "provenance_sha256"):
         _digest(getattr(receipt, name))
     validate_decimal(receipt.requested_base, positive=True)
@@ -293,6 +303,10 @@ class OpportunityReport:
         _validate_uncertainty(self.uncertainty)
         _validate_depth(self.depth)
 
+        if self.rule_report.scope != self.scope:
+            raise OpportunityReportError("Rule report scope differs from opportunity scope")
+        if self.rule_report.checked_at > self.cutoff:
+            raise OpportunityReportError("Rule report evidence follows the report cutoff")
         if utc_time(self.strategy.decision_at) > self.cutoff:
             raise OpportunityReportError("Strategy evidence follows the report cutoff")
         if utc_time(self.uncertainty.evaluated_at) > self.cutoff:
