@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure source-only line and branch coverage; nonzero until numeric gates pass."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,9 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 CRITICAL = {"contracts.py", "domain.py", "event_wire.py", "recovery_wire.py",
-            "risk.py", "market_admission.py", "professional_rules.py", "research_jobs.py"}
+            "risk.py", "market_admission.py", "professional_rules.py", "research_jobs.py", "research_job_store.py",
+            "research_model_registry.py", "strategy_contract.py", "research_rate_budget.py",
+            "research_indicators.py", "research_regimes.py", "research_depth_cost.py"}
 
 
 def critical(path):
@@ -63,7 +65,7 @@ def private_root():
 
 
 @contextmanager
-def driver_fixture(root, bindir, sharedir):
+def driver_fixture(root, bindir, sharedir, *, env_key="AI_QUANT_DRIVER_TEST_ROOT"):
     """Start only a new private socket-only PG16 fixture, never an existing DB."""
     if not bindir:
         yield
@@ -97,10 +99,10 @@ def driver_fixture(root, bindir, sharedir):
                 f"-c listen_addresses='' -c unix_socket_directories={root / 'socket'}"
                 " -c unix_socket_permissions=0700 -c port=5432 -c timezone=UTC",
                 "-w", "start", log="start.log")
-        os.environ["AI_QUANT_DRIVER_TEST_ROOT"] = str(root)
+        os.environ[env_key] = str(root)
         yield
     finally:
-        os.environ.pop("AI_QUANT_DRIVER_TEST_ROOT", None)
+        os.environ.pop(env_key, None)
         if (data / "postmaster.pid").exists():
             command("pg_ctl", "-D", data, "-m", "fast", "-w", "stop", log="stop.log")
         if (data / "postmaster.pid").exists():
@@ -138,7 +140,13 @@ def main():
     print(f"Private evidence directory: {root}", flush=True)
     cov = coverage.Coverage(branch=True, source=["ai_quant"], config_file=False, timid=True,
                             data_file=str(root / ".coverage"))
-    with driver_fixture(root, args.pg_bindir, args.pg_sharedir):
+    with ExitStack() as stack:
+        stack.enter_context(driver_fixture(root, args.pg_bindir, args.pg_sharedir))
+        if args.pg_bindir:
+            reconciled_root = private_root()
+            print(f"Private reconciled driver evidence directory: {reconciled_root}", flush=True)
+            stack.enter_context(driver_fixture(reconciled_root, args.pg_bindir, args.pg_sharedir,
+                                               env_key="AI_QUANT_RECONCILED_DRIVER_ROOT"))
         cov.start()
         try:
             suite = unittest.defaultTestLoader.discover(str(REPO / "tests"),

@@ -59,7 +59,10 @@ class CoverageQualificationTests(unittest.TestCase):
         self.assertEqual(module.gate_exit(result, summary), 1)
 
     def test_new_risk_and_fencing_modules_are_critical(self):
-        for name in ("professional_rules.py", "research_jobs.py", "paper_orderbook.py"):
+        for name in ("professional_rules.py", "research_jobs.py", "paper_orderbook.py",
+                     "research_job_store.py", "research_model_registry.py",
+                     "strategy_contract.py", "research_rate_budget.py", "paper_reconciled_admission.py",
+                     "research_indicators.py", "research_regimes.py", "research_depth_cost.py"):
             with self.subTest(name=name):
                 self.assertTrue(module.critical("src/ai_quant/" + name))
         self.assertFalse(module.critical("src/ai_quant/research_metrics.py"))

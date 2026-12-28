@@ -164,3 +164,15 @@ The integrated source candidate `2f01c9fa2551f64998a6b74e82ddc4db5d7ce6ab` reach
 The instrumented run discovered 575 methods, executed 465 successfully, retained 110 explicit opt-in skips and had no failures or errors. It returned exit 1 because the harness deliberately rejects skips, even with both numeric thresholds met. The omitted methods were independently exercised (105 migration tests, three actual G11 tests and two retained evidence tests). The uninstrumented offline/evidence run passed 450 methods with 125 fixture-dependent skips; independently running the latter gave 105 actual migration, 16 driver, three G11 and one retained-original-artifact method. All 575 distinct methods were verified across these runs, not claimed as one all-enabled execution. Neither Python coverage nor these test counts qualify SQL branch coverage, the full roadmap invariant catalogue or mutation testing. **G20 remains partial.**
 
 One earlier instrumented attempt used an underscore in the randomly generated private path, which was correctly refused by the existing SQL migration guard. The harness now exclusively creates a private directory using an alphanumeric suffix, instead of weakening the migration guard. The isolation assertion was updated to require the enlarged list of 20 denied imports plus the new book/job fixture outputs. Both corrections have focused regression tests.
+
+## Integrated Sprint 09 remeasurement
+
+The new research and financial modules expanded the critical scope from 1,574 to 2,252 branches, including the reconciled driver, durable research store, rate budget, strategy and model evidence contracts, causal indicators, regimes and depth estimates. On the first integrated candidate the true critical rate was 90.54% (2,039 / 2,252), below 95%. Independent targeted regressions then covered 131 additional legitimate branches without changing production behavior or excluding source.
+
+| Metric | Covered / total | Result |
+|---|---:|---:|
+| Overall lines | 7,712 / 7,862 | 98.09% |
+| All branches | 2,635 / 2,776 | 94.92% |
+| Critical branches | 2,170 / 2,252 | 96.36% |
+
+Candidate `89a1704dc52f9b538b6cb436108c00ca27998737`, coverage.py 7.10.7, CPython 3.12.3, PostgreSQL 16.16. The runner instrumented both authority-driver fixtures using independent socket-only clusters, each with its own fixed fixture database. Both stopped. The full instrumented suite had 694 discovered methods, 584 passed, zero failures/errors and 110 explicit skips. Both numeric thresholds passed but the harness correctly returns exit 1 while skips remain. The separate uninstrumented suite verified the 549 offline and retained-artifact methods, 18 legacy and 19 reconciled driver methods, and the previously qualified unchanged 105 migration and three G11 test methods. Hosted CI reruns the database suite and G11. Full invariant and mutation qualification remain pending; G20 is partial.
