@@ -1,13 +1,13 @@
 # Roadmap acceptance register
 
-The roadmap is immutable. This register tracks engineering evidence separately from acceptance. **Partial** means a useful implementation or verified slice exists, not that the package or gate passed. **Pending** means no accepted implementation. **Conditional** means explicit prerequisites or authorization are required. A gate can be accepted only with reproducible evidence against a specific source candidate and qualified scope.
+The roadmap is immutable. This register tracks engineering evidence separately from acceptance. **Partial** means a useful implementation or verified slice exists, not that the package or gate passed. **Pending** means no accepted implementation. **Conditional** means explicit prerequisites or authorization are required. **Accepted** names the exact qualified scope; a paper acceptance does not qualify demo, live or overall release. A gate can be accepted only with reproducible evidence against a specific source candidate and qualified scope.
 
 ## Work packages
 
 | ID | Work package | Status | Evidence or outstanding requirement |
 | --- | --- | --- | --- |
 | WP01 | Immutable upstream baselines | Partial | Pinned upstream candidates and private PG/runtime manifests; complete release locks still open. |
-| WP02 | Licences and data rights | Partial | Purpose-scoped synthetic rights and archive terms research; enabled real rights and propagation remain unqualified. |
+| WP02 | Licences and data rights | Partial | Purpose-scoped synthetic rights and lineage quarantine; Binance archive terms candidate, territorial eligibility unresolved. |
 | WP03 | Dependency compatibility | Partial | Python 3.12/3.13 and hash-locked fixture driver; complete future service dependency graph pending. |
 | WP04 | Development environments | Partial | Private Unix socket, SCRAM roles and child-only socket guard; separate deployed OS identities pending. |
 | WP05 | Repository architecture | Partial | Isolated domain, research and finance modules; full application boundaries pending. |
@@ -40,7 +40,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP32 | Promotion | Pending | See master roadmap acceptance criteria. |
 | WP33 | Exact double-entry ledger | Partial | Balanced paper settlement journal and immutable evidence; full multi-currency double-entry pending. |
 | WP34 | Capital isolation | Partial | Scope-locked paper balances and restricted roles; tenant/account/collateral isolation pending. |
-| WP35 | Atomic reservations | Partial | Transactional reservation tests; G11 randomized qualification running. |
+| WP35 | Atomic reservations | Accepted | Paper scope 8a0a5b1: lock-bound reservation, F11 both orders and G11 10,000 interleavings; [receipt](evidence/G11-PAPER-20261228.json). |
 | WP36 | Exposure | Partial | Exact linked-group and portfolio exposure assessment; external marks/correlation authority pending. |
 | WP37 | Cost accounting | Partial | Exact settlement, acquisition and hypothetical FIFO cost basis; durable sale/FX/funding pending. |
 | WP38 | Independent risk | Partial | Paper risk policy and locked database candidate checks; independent current valuation/authority pending. |
@@ -117,7 +117,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G08 | Leakage/overfit | Partial | Chronological split, purge and no-lookahead fixtures; five folds/trial correction/locked holdout pending. |
 | G09 | Twin fidelity | Partial | Paper fill and cost fixtures; complete fidelity/authorized demo comparison pending. |
 | G10 | Invariants | Partial | Selected financial invariants and role tests, full I01–40 catalogue pending. |
-| G11 | Atomic concurrency | Partial | Seeded PostgreSQL qualification running. |
+| G11 | Atomic concurrency | Accepted | Paper scope 8a0a5b1: 10,000 real PostgreSQL interleavings, 20,000 replays, no overspend/duplicates; [receipt](evidence/G11-PAPER-20261228.json). |
 | G12 | Order reconciliation | Partial | Recorded events, replay, settlement and no premature release; full venue fault matrix pending. |
 | G13 | Isolation | Partial | Synthetic isolated role/socket tests; deployed environment/account/route/credential matrix pending. |
 | G14 | Human authorization | Partial | Digest/expiry/revoke/role fixture; authenticated owner and complete matrix pending. |
@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Partial | Private DB restart snapshots, full backup restore/RPO/RTO pending. |
 | G18 | Webapp | Pending | See master roadmap acceptance criteria. |
 | G19 | Security/dependencies | Partial | Selected provenance; full SBOM/licence/security scan pending. |
-| G20 | Test adequacy | Partial | 344 previously verified methods, full coverage/mutation qualification pending. |
+| G20 | Test adequacy | Partial | 394 verified methods, full coverage/mutation qualification pending. |
 | G21 | Host benchmark | Pending | See master roadmap acceptance criteria. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
@@ -146,7 +146,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G37 | Strategy/model lineage | Partial | Hash-bound local evidence; signed independent promotion/rights rollback pending. |
 | G38 | Upgrades/rollback | Partial | Verified forward migration and restart; actual backup/rollback and mixed version pending. |
 | G39 | Knowledge credibility | Pending | See master roadmap acceptance criteria. |
-| G40 | Revision/retraction | Partial | Purpose-specific rights and revocation checks; full dependency propagation pending. |
+| G40 | Revision/retraction | Partial | Synthetic purpose-specific lineage quarantine; independently governed persistent propagation pending. |
 | G41 | Discovery fairness/security | Pending | See master roadmap acceptance criteria. |
 | G42 | Competition/optimization | Pending | See master roadmap acceptance criteria. |
 | G43 | Outcome integrity | Partial | Synthetic conditional outcome/label maturity and financial accounting; complete lineage pending. |
