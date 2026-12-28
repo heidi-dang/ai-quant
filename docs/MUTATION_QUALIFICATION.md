@@ -9,6 +9,54 @@ Six reviewed mutations were applied separately to temporary copies of pure synth
 - Indicator range divided by the wrong window.
 - Exact zero net payoff incorrectly classified as a win.
 
-The recorded candidate is `7040a221d08136de15d72def883cebb6fe199899`. The private JSON receipt has SHA-256 `910e17ac192453c485182ba01c4cbc2169b26e91427f7552a44eee6712df912f`. Reproduce with `python3 scripts/check_mutation_qualification.py --revision 7040a221d08136de15d72def883cebb6fe199899`. The script only changes exact reviewed synthetic expressions inside a disposable copy. No production, authorization, network or external execution behavior is mutated.
+The recorded candidate is `7040a221d08136de15d72def883cebb6fe199899`. The private JSON receipt has SHA-256 `910e17ac192453c485182ba01c4cbc2169b26e91427f7552a44eee6712df912f`. For that historical six-case result, use the harness version from that candidate; newer harness versions deliberately require all their reviewed modules. The script only changes exact reviewed synthetic expressions inside a disposable copy. No production, authorization, network or external execution behavior is mutated.
 
 All six variants were killed by matching assertions. This selected matrix is not the full critical mutation catalogue, proof of every invariant, or G20 qualification.
+
+## Sprint 11: extended arithmetic matrix
+
+The exact candidate `7689d230b227d31a6ceef25bfd311323b7644c9f` expanded the
+curated matrix from six to twelve cases. All 12 original-source regressions
+passed; all 12 separately mutated regressions then produced the expected
+assertion failures, with no skips, import errors, syntax crashes or timeouts.
+The independently verified private copies included 61 committed regular
+Python files; all original target digests and the original worktree status
+were unchanged. The observed elapsed time was 2.529 seconds on the ASUS
+CPython 3.12.3 host.
+
+| Added mutant | Specific invariant asserted | Mutation's observed failure |
+|---|---|---|
+| Raw fills counted as block support | Four fills over length-two blocks have support two | 4 != 2 |
+| Upper uncertainty endpoint rounded down | Outward upper rounding at two-thirds | 0.666666666666 != 0.666666666667 |
+| Trial multiplicity omitted | Three declared trials count even if failed/no-trade | 1/4 != 3/4 |
+| Wrong paired-mean divisor | Two paired scores (2, 0) have mean advantage one | 2 != 1 |
+| Drawdown current-equity denominator | 110 loss against 1000 HWM is 11% | 12.359550561798 != 11 |
+| Incremental risk double counted | 5 realized loss + 8 open + 7 candidate = 20, not 35 | 35 != 20 |
+
+These additions only mutate exact arithmetic expressions inside the private
+pure synthetic research/fixture copies. No identity, permissions, auth,
+network, provider or external action controls are mutated. The runner now
+independently verifies that both the exact target module and exact test module
+were loaded from the private copy by path and SHA-256; it records test
+assertion line numbers and messages. It requires one matching assertion
+failure, not just a nonzero process exit. The subprocess receives a minimal
+environment and isolated Python import mode; this is not an OS security
+sandbox. Run only the reviewed synthetic tests on trusted committed source.
+
+Reproduce and retain the receipt privately:
+
+```bash
+umask 077
+receipt=$(mktemp -d /tmp/ai-quant-mutation-receipt.XXXXXXXX)
+python3 scripts/check_mutation_qualification.py \
+  --revision 7689d230b227d31a6ceef25bfd311323b7644c9f > "$receipt/matrix.json"
+sha256sum "$receipt/matrix.json"
+PYTHONPATH=src python3 -m unittest tests.test_mutation_qualification -v
+```
+
+Actual receipt SHA-256:
+`e1962965279f0c50edf600b46aa5c46703371702660498aac6f40b56c0a51799`.
+Three harness tests passed. This is 12/12 of the **curated matrix**, not a
+global mutation score, full critical catalogue, or G20 acceptance. The original
+90% overall line and 95% critical branch targets and independent fixture
+requirements remain unchanged.
