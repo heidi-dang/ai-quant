@@ -224,5 +224,140 @@ class ResearchModelRegistryTests(unittest.TestCase):
         self.assertEqual(inspect(revoked,second,now=second["now"]).state,ModelState.ABSTAIN)
 
 
+class RegistryBoundaryTests(unittest.TestCase):
+    def test_manifest_rejects_untyped_identity_version_and_predecessor(self):
+        manifest=material()["manifest"]
+        for changes in ({"model_id":""},{"model_id":123},{"model_id":"x"*65},
+                        {"dataset_sha256":"A"*64},{"artifact_sha256":"short"},
+                        {"version":True},{"version":0},{"version":2**63},
+                        {"schema_version":True},{"schema_version":2},
+                        {"predecessor_sha256":"a"*64},{"version":2,"predecessor_sha256":None}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(manifest,**changes)
+
+    def test_partition_evidence_rejects_schema_mismatch_and_duplicate_sample_identity(self):
+        values=material()
+        dataset,plan,split=values["dataset"],values["plan"],values["split"]
+        with self.assertRaises(TypeError):
+            feature_schema_digest({})
+        for left,right in ((None,plan),(dataset,{})):
+            with self.subTest(left=left,right=right),self.assertRaises(TypeError):
+                partition_digest(left,right,split.train_ids,"train")
+        for role in ("validation","all",True):
+            with self.subTest(role=role),self.assertRaises(ValueError):
+                partition_digest(dataset,plan,split.train_ids,role)
+        with self.assertRaisesRegex(ModelRegistryError,"Dataset differs"):
+            partition_digest(dataset,replace(plan,dataset_sha256="0"*64),split.train_ids,"train")
+        with self.assertRaisesRegex(ModelRegistryError,"Duplicate sample"):
+            partition_digest(dataset,plan,(split.train_ids[0],)*2,"train")
+        with self.assertRaises(ValueError):
+            partition_digest(dataset,plan,("bad id",),"train")
+
+    def test_current_rights_must_match_exact_model_source_scope(self):
+        values=material()
+        for change in ({"source_id":"fixture-unrelated"},{"venue_entity":"fixture-other-venue"},
+                       {"product":MarketProduct.FUTURE},{"origin":SourceOrigin.EXTERNAL}):
+            requests=tuple(replace(request,scope=replace(request.scope,**change))
+                           for request in values["rights_requests"])
+            records=tuple(replace(record,scope=replace(record.scope,**change))
+                          for record in values["current_rights"])
+            manifest=replace(values["manifest"],rights_sha256=rights_binding_digest(requests,records))
+            with self.subTest(change=change),self.assertRaisesRegex(
+                    ModelRegistryError,"Rights do not match"):
+                register(**(values|{"rights_requests":requests,"current_rights":records,
+                                     "manifest":manifest,"expected_manifest_sha256":manifest.sha256}))
+
+    def test_registration_and_compatibility_require_validated_contract_objects(self):
+        values=material()
+        registered=register(**values)
+        entry=registered.entries[0]
+        with self.assertRaises(TypeError):
+            ModelCompatibility.from_manifest({})
+        for changes in ({"manifest":None},{"dataset":{}},{"plan":None},{"split":{}}):
+            with self.subTest(changes=changes),self.assertRaises(TypeError):
+                register(**(values|changes))
+            with self.subTest(entry_changes=changes),self.assertRaises(TypeError):
+                replace(entry,**changes)
+        with self.assertRaises(TypeError):
+            register_model({},**values)
+        with self.assertRaises(TypeError):
+            inspect(registered,values,compatibility={})
+        with self.assertRaises(TypeError):
+            assess_model([],model_id=entry.manifest.model_id,version=entry.manifest.version,
+                expected_manifest_sha256=entry.manifest.sha256,
+                compatibility=ModelCompatibility.from_manifest(entry.manifest),
+                current_rights=values["current_rights"],now=values["now"])
+
+    def test_registry_history_requires_immutable_typed_entries_and_bounded_opaque_bytes(self):
+        for kwargs in ({"entries":[]},{"entries":(None,)},{"revocations":[]},
+                       {"revocations":(object(),)}):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ModelRegistryError):
+                ModelRegistry(**kwargs)
+        # Each artifact is independently within the 16 MiB object limit;
+        # four versions of the maximum-size fixture plus their code bytes
+        # exceed the explicitly separate 64 MiB registry total.
+        artifact=b"x"*(16*1024*1024)
+        registry=ModelRegistry()
+        for index in range(3):
+            registry=register(registry,**material(model_id=f"large-{index}",artifact=artifact))
+        self.assertEqual(len(registry.entries),3)
+        with self.assertRaisesRegex(ModelRegistryError,"opaque bytes exceed"):
+            register(registry,**material(model_id="large-fourth",artifact=artifact))
+        self.assertEqual(len(registry.entries),3)
+
+    def test_revocation_is_a_fenced_immutable_historical_record(self):
+        first=material()
+        second=material(model_id="independent-model")
+        registry=register(register(**first),**second)
+        first_manifest,second_manifest=first["manifest"],second["manifest"]
+        first_at=first["now"]+timedelta(seconds=1)
+        with self.assertRaises(TypeError):
+            revoke_model(registry,model_id=first_manifest.model_id,version=1,
+                         expected_manifest_sha256=first_manifest.sha256,
+                         reason="retracted",now=first_at)
+        for model_id,pin in (("unknown",first_manifest.sha256),(first_manifest.model_id,"b"*64)):
+            with self.subTest(model_id=model_id),self.assertRaises(ModelRegistryError):
+                revoke_model(registry,model_id=model_id,version=1,expected_manifest_sha256=pin,
+                             reason=RevocationReason.RETRACTED,now=first_at)
+        first_revoked=revoke_model(registry,model_id=first_manifest.model_id,version=1,
+            expected_manifest_sha256=first_manifest.sha256,reason=RevocationReason.RETRACTED,now=first_at)
+        self.assertEqual(inspect(first_revoked,second,now=first_at).state,ModelState.RESEARCH_EVIDENCE)
+        second_at=first_at+timedelta(seconds=1)
+        second_revoked=revoke_model(first_revoked,model_id=second_manifest.model_id,version=1,
+            expected_manifest_sha256=second_manifest.sha256,reason=RevocationReason.WITHDRAWN,now=second_at)
+        self.assertEqual(len(second_revoked.revocations),2)
+        self.assertEqual(revoke_model(second_revoked,model_id=second_manifest.model_id,version=1,
+            expected_manifest_sha256=second_manifest.sha256,reason=RevocationReason.WITHDRAWN,
+            now=second_at+timedelta(seconds=1)),second_revoked)
+        with self.assertRaisesRegex(ModelRegistryError,"Conflicting immutable"):
+            revoke_model(second_revoked,model_id=second_manifest.model_id,version=1,
+                expected_manifest_sha256=second_manifest.sha256,reason=RevocationReason.RETRACTED,now=second_at)
+        with self.assertRaisesRegex(ModelRegistryError,"clock regressed"):
+            revoke_model(second_revoked,model_id=first_manifest.model_id,version=1,
+                expected_manifest_sha256=first_manifest.sha256,reason=RevocationReason.RETRACTED,now=first_at)
+        with self.assertRaisesRegex(ModelRegistryError,"clock regressed"):
+            register(second_revoked,**first)
+
+    def test_revoked_predecessor_rejects_new_version_and_conflicting_histories(self):
+        first=material()
+        registry=register(**first)
+        revocation_at=first["now"]+timedelta(seconds=1)
+        revoked=revoke_model(registry,model_id=first["manifest"].model_id,version=1,
+            expected_manifest_sha256=first["manifest"].sha256,reason=RevocationReason.RETRACTED,
+            now=revocation_at)
+        second=material(version=2,predecessor=first["manifest"].sha256)
+        second["now"]=revocation_at+timedelta(seconds=1)
+        with self.assertRaisesRegex(ModelRegistryError,"revoked model lineage"):
+            register(revoked,**second)
+        # Two separately valid immutable histories must not silently be
+        # combined into an apparent successor after revocation.
+        independent=register(registry,**second)
+        with self.assertRaisesRegex(ModelRegistryError,"version follows revoked"):
+            replace(independent,revocations=revoked.revocations)
+        with self.assertRaisesRegex(ModelRegistryError,"Invalid registry revocation"):
+            replace(revoked,revocations=revoked.revocations*2)
+        self.assertEqual(revoked.entries,registry.entries)
+
+
 if __name__=="__main__":
     unittest.main()
