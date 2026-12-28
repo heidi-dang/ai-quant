@@ -37,9 +37,10 @@ def material(count=1):
         requests=tuple(RightsRequest(scope,p,item.rights_revision,f"fixture-rights-{p.value}",
                            item.rights_evidence_sha256 if p is DataPurpose.COLLECTION else canonical_hash({"purpose":p.value}))
                        for p in PURPOSES)
-        approvals.append(SourceApproval(item.source_id,item.version,item.sha256,KnowledgePurpose.RESEARCH,requests))
-        rights.extend(RightsRecord(1,r.scope,r.purpose,VerificationStatus.VERIFIED,r.terms_revision,
+        issued=tuple(RightsRecord(1,r.scope,r.purpose,VerificationStatus.VERIFIED,r.terms_revision,
             r.evidence_id,r.evidence_sha256,T-timedelta(seconds=1),T+timedelta(days=1)) for r in requests)
+        approvals.append(SourceApproval(item.source_id,item.version,item.sha256,KnowledgePurpose.RESEARCH,requests,issued))
+        rights.extend(issued)
     return registry,tuple(approvals),CurrentRights(tuple(rights))
 
 
@@ -180,8 +181,9 @@ class AcquisitionPlanTests(unittest.TestCase):
         # A different synthetic issuer must not borrow matching source id,
         # terms and evidence digest from the reviewed knowledge source.
         wrong_scope=replace(a.requests[0].scope,venue_entity="fixture-other")
-        wrong_approval=replace(a,requests=tuple(replace(r,scope=wrong_scope) for r in a.requests))
         wrong_rights=CurrentRights(tuple(replace(r,scope=wrong_scope) for r in rights.records))
+        wrong_approval=replace(a,requests=tuple(replace(r,scope=wrong_scope) for r in a.requests),
+                               issuance_records=wrong_rights.records)
         denied=project(plan((wrong_approval,)),registry,wrong_rights)
         self.assertIn(PlanReason.APPROVAL_MISMATCH,denied.slots[0].reasons)
         self.assertEqual(denied.slots[0].status,SlotStatus.DENIED)
@@ -297,3 +299,94 @@ class AcquisitionPlanTests(unittest.TestCase):
         self.assertEqual(unknown.slots[0].status,SlotStatus.DENIED)
         self.assertIn(PlanReason.KNOWLEDGE_DENIED,unknown.slots[0].reasons)
         self.assertIn(PlanReason.APPROVAL_MISMATCH,unknown.slots[0].reasons)
+
+    def test_denied_first_novel_observation_does_not_steal_eligible_review(self):
+        registry,approvals,rights=material(2)
+        p=plan(approvals)
+        first=attempt(p,approvals[0])
+        second=attempt(p,approvals[1],event_id="event-2",source_event_id="receipt-2")
+        revoked=CurrentRights(tuple(replace(r,status=VerificationStatus.REVOKED,verified_at=DUE)
+            if r.scope.source_id==approvals[0].source_id and r.purpose is DataPurpose.COLLECTION
+            else r for r in rights.records))
+        result=project(p,registry,revoked,(first,second))
+        self.assertEqual([s.status for s in result.slots[:2]],[SlotStatus.REVIEW_REQUIRED,SlotStatus.DUPLICATE])
+        self.assertEqual([s.review_eligible for s in result.slots[:2]],[False,True])
+        self.assertEqual((result.new_review_count,result.eligible_review_count),(1,1))
+
+    def test_revoked_known_registry_content_does_not_poison_eligible_duplicate(self):
+        registry,approvals,rights=material(2)
+        p=plan(approvals)
+        known=registry.entries[0].source.content_sha256
+        second=attempt(p,approvals[1],content=known)
+        revoked=CurrentRights(tuple(replace(r,status=VerificationStatus.REVOKED,verified_at=DUE)
+            if r.scope.source_id==approvals[0].source_id and r.purpose is DataPurpose.COLLECTION
+            else r for r in rights.records))
+        result=project(p,registry,revoked,(second,))
+        self.assertEqual(result.slots[1].status,SlotStatus.DUPLICATE)
+        self.assertTrue(result.slots[1].review_eligible)
+        self.assertEqual((result.new_review_count,result.eligible_review_count),(0,1))
+
+    def test_extended_rights_lifetime_requires_new_plan(self):
+        registry,approvals,rights=material()
+        p=plan(approvals)
+        modified=CurrentRights((replace(rights.records[0],expires_at=rights.records[0].expires_at+timedelta(days=1)),)
+                               +rights.records[1:])
+        result=project(p,registry,modified)
+        self.assertEqual(result.slots[0].status,SlotStatus.DENIED)
+        self.assertIn(PlanReason.APPROVAL_MISMATCH,result.slots[0].reasons)
+
+    def test_cross_attempt_evidence_content_role_aliases_reject(self):
+        registry,approvals,rights=material()
+        p=plan(approvals); a=approvals[0]
+        first=attempt(p,a)
+        second=attempt(p,a,DUE+timedelta(seconds=10),content="d"*64,event_id="event-2",source_event_id="receipt-2")
+        for changed in (replace(second,content_digest=first.evidence_digest),
+                        replace(second,evidence_digest=first.content_digest),
+                        replace(second,evidence_digest=registry.entries[0].source.content_sha256)):
+            with self.subTest(changed=changed),self.assertRaises(ValueError):
+                project(p,registry,rights,(first,changed),now=END)
+
+    def test_exact_issuance_expiry_and_explicit_new_approval(self):
+        registry,approvals,rights=material()
+        a=approvals[0]
+        short=replace(rights.records[0],expires_at=DUE+timedelta(seconds=1))
+        records=(short,)+rights.records[1:]
+        initial=replace(a,issuance_records=records)
+        p=plan((initial,))
+        self.assertEqual(project(p,registry,CurrentRights(records)).slots[0].status,SlotStatus.DUE)
+        later=DUE+timedelta(seconds=10)
+        self.assertEqual(project(p,registry,CurrentRights(records),now=later).slots[1].status,SlotStatus.DENIED)
+        # The same request and verification time with a longer expiry does
+        # not refresh an existing plan, but a separately pinned new plan may.
+        self.assertEqual(project(p,registry,rights,now=later).slots[1].status,SlotStatus.DENIED)
+        revised=plan((a,),plan_id="fixture-revised-plan",issued_at=later,first_due_at=later)
+        self.assertNotEqual(p.digest,revised.digest)
+        self.assertEqual(project(revised,registry,rights,now=later).slots[0].status,SlotStatus.DUE)
+        for issued in ((),(None,)*3,(replace(records[0],status=VerificationStatus.REVOKED),)+records[1:],
+                       (replace(records[0],evidence_sha256="0"*64),)+records[1:]):
+            with self.subTest(issued=issued),self.assertRaises(ValueError):
+                replace(a,issuance_records=issued)
+        future=replace(a,issuance_records=(replace(rights.records[0],verified_at=DUE),)+rights.records[1:])
+        with self.assertRaises(ValueError):
+            plan((future,))
+        expired=replace(a,issuance_records=(replace(rights.records[0],expires_at=T),)+rights.records[1:])
+        with self.assertRaises(ValueError):
+            plan((expired,))
+
+    def test_review_reassignment_is_unique_and_preserves_original_attempt_hashes(self):
+        registry,approvals,rights=material(2)
+        p=plan(approvals)
+        first=attempt(p,approvals[0])
+        second=attempt(p,approvals[1],event_id="event-2",source_event_id="receipt-2")
+        third=attempt(p,approvals[1],DUE+timedelta(seconds=10),event_id="event-3",source_event_id="receipt-3")
+        later=third.due_at
+        historical=project(p,registry,rights,(first,second,third),now=later)
+        revoked=CurrentRights(tuple(replace(r,status=VerificationStatus.REVOKED,verified_at=later)
+            if r.scope.source_id==approvals[0].source_id and r.purpose is DataPurpose.COLLECTION else r
+            for r in rights.records))
+        reassigned=project(p,registry,revoked,(third,first,second,second),now=later)
+        self.assertEqual([(s.status,s.attempt_digest) for s in historical.slots if s.attempt_digest],
+                         [(s.status,s.attempt_digest) for s in reassigned.slots if s.attempt_digest])
+        self.assertEqual([s.attempt_digest for s in reassigned.slots if s.review_eligible],[second.digest])
+        self.assertIn(PlanReason.HISTORICAL_DUPLICATE_REVIEW,reassigned.slots[1].reasons)
+        self.assertEqual(reassigned.eligible_review_count,1)

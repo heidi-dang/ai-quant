@@ -73,6 +73,7 @@ class SourceApproval:
     source_digest: str
     purpose: KnowledgePurpose
     requests: tuple[RightsRequest, ...]
+    issuance_records: tuple[RightsRecord, ...]
 
     def __post_init__(self) -> None:
         _identity(self.source_id)
@@ -90,10 +91,17 @@ class SourceApproval:
                 or any(request.scope!=first.scope or request.terms_revision!=first.terms_revision
                        for request in self.requests)):
             raise ValueError("Exact shared synthetic source rights scope and terms required")
+        if (type(self.issuance_records) is not tuple or len(self.issuance_records)!=len(_PURPOSES)
+                or any(type(record) is not RightsRecord for record in self.issuance_records)):
+            raise ValueError("Exact immutable issuance rights records required")
+        for request,record in zip(self.requests,self.issuance_records,strict=True):
+            if not evaluate_source_rights(request,record,checked_at=record.verified_at).allowed:
+                raise ValueError("Issuance rights record does not match its approved request")
 
     def to_dict(self) -> dict:
         return {"source_id":self.source_id,"version":self.version,"source_digest":self.source_digest,
-                "knowledge_purpose":self.purpose.value,"requests":[_request_wire(r) for r in self.requests]}
+                "knowledge_purpose":self.purpose.value,"requests":[_request_wire(r) for r in self.requests],
+                "issuance_record_sha256s":[record.sha256 for record in self.issuance_records]}
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +155,10 @@ class AcquisitionPlan:
         object.__setattr__(self,"issued_at",issued)
         object.__setattr__(self,"first_due_at",first)
         object.__setattr__(self,"cutoff",cutoff)
+        for source in self.sources:
+            for request,record in zip(source.requests,source.issuance_records,strict=True):
+                if not evaluate_source_rights(request,record,checked_at=issued).allowed:
+                    raise ValueError("Issuance rights unavailable at plan issuance")
         if self.interval_count*len(self.sources)>_MAX_SLOTS:
             raise ValueError("Finite acquisition slot budget exceeded")
 
@@ -241,6 +253,7 @@ class PlanReason(Enum):
     BACKPRESSURE = "backpressure"
     OBSERVED_FAILED = "observed-failure"
     OBSERVED_DENIED = "observed-denial"
+    HISTORICAL_DUPLICATE_REVIEW = "historical-duplicate-current-review"
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,10 +356,29 @@ def project_acquisition(plan: AcquisitionPlan,registry: KnowledgeRegistry,rights
         seen_sources.add(item.source_event_id)
         evidence_ids.add(item.evidence_digest)
         by_slot[key]=item
+    # Evidence and opaque content identities must remain disjoint across all
+    # attempts, not just within an individual record. Reviewed content may
+    # legitimately repeat as content, never masquerade as attempt evidence.
+    observed_content={item.content_digest for item in by_slot.values() if item.content_digest is not None}
+    registered_content={entry.source.content_sha256 for entry in registry.entries}
+    reserved_evidence={expected_plan_digest,expected_registry_digest,expected_rights_digest}
+    for entry in registry.entries:
+        reserved_evidence.update((entry.source.sha256,entry.source.rights_evidence_sha256,
+                                  entry.source.review_evidence_sha256))
+    for source in plan.sources:
+        reserved_evidence.add(source.source_digest)
+        reserved_evidence.update(record.sha256 for record in source.issuance_records)
+        reserved_evidence.update(record.evidence_sha256 for record in source.issuance_records)
+    for record in rights.records:
+        reserved_evidence.update((record.sha256,record.evidence_sha256))
+    if (evidence_ids.intersection(observed_content | registered_content | reserved_evidence)
+            or observed_content.intersection(reserved_evidence)):
+        raise ValueError("Acquisition evidence/content digest roles conflict")
     entries={(entry.source.source_id,entry.source.version):entry for entry in registry.entries}
     current={(record.scope,record.purpose):record for record in rights.records}
     eligibility={}
     content_seen=set()
+    eligible_content_seen=set()
     for source in plan.sources:
         entry=entries.get((source.source_id,source.version))
         reasons=set()
@@ -360,20 +392,23 @@ def project_acquisition(plan: AcquisitionPlan,registry: KnowledgeRegistry,rights
                 or entry.source.rights_evidence_sha256!=source.requests[0].evidence_sha256):
             reasons.add(PlanReason.APPROVAL_MISMATCH)
         decisions=[]
-        for request in source.requests:
+        for request,issued_record in zip(source.requests,source.issuance_records,strict=True):
             record=current.get((request.scope,request.purpose))
             decision=evaluate_source_rights(request,record,checked_at=checked)
             if not decision.allowed:
                 reasons.add(PlanReason.RIGHTS_DENIED)
-            # A refreshed assertion after issuance needs a new plan even if
-            # its terms/evidence id are unchanged. Never backdate approval.
-            if record is not None and record.verified_at>plan.issued_at:
+            # Match the complete originally approved record, including its
+            # expiry. An altered lifetime or refreshed assertion must never
+            # silently extend a plan; a new independently pinned plan is needed.
+            if record is not None and not hmac.compare_digest(record.sha256,issued_record.sha256):
                 reasons.add(PlanReason.APPROVAL_MISMATCH)
             decisions.append((request.purpose,decision.reasons))
         eligibility[source.source_id]=(not reasons,reasons,assessment.reasons,tuple(decisions))
         # Seed historical dedup only from registered versions that predate
         # plan issuance; later corrections must not change historical status.
         if entry is not None and entry.source.sha256==source.source_digest:
+            if not reasons:
+                eligible_content_seen.add(entry.source.content_sha256)
             content_seen.update(item.source.content_sha256 for item in registry.entries
                 if item.source.source_id==source.source_id and item.source.scope==plan.scope
                    and item.source.version<=source.version and item.registered_at<=plan.issued_at)
@@ -382,10 +417,18 @@ def project_acquisition(plan: AcquisitionPlan,registry: KnowledgeRegistry,rights
     # rather than by due-slot ordering (a later due source may be observed
     # first under backpressure). Stable tie-breakers preserve replay identity.
     novel_events=set()
+    eligible_review_events=set()
     for item in sorted(by_slot.values(),key=lambda row:(row.observed_at,row.due_at,row.source_id,row.event_id)):
         if item.outcome is AttemptOutcome.CONTENT_OBSERVED and item.content_digest not in content_seen:
             content_seen.add(item.content_digest)
             novel_events.add(item.event_id)
+        # Historic novelty and current review are independent. If the first
+        # observation or a historic approved source is now denied, another
+        # currently eligible source may support one review of the same digest.
+        if (item.outcome is AttemptOutcome.CONTENT_OBSERVED
+                and eligibility[item.source_id][0] and item.content_digest not in eligible_content_seen):
+            eligible_content_seen.add(item.content_digest)
+            eligible_review_events.add(item.event_id)
     receipts=[]
     budget=min(available_slots,plan.max_due_per_check)
     observed_count=new_review_count=eligible_review_count=0
@@ -412,8 +455,10 @@ def project_acquisition(plan: AcquisitionPlan,registry: KnowledgeRegistry,rights
                 else:
                     status=SlotStatus.REVIEW_REQUIRED
                     new_review_count+=1
-                    review_eligible=eligible
-                    eligible_review_count+=int(review_eligible)
+                review_eligible=item.event_id in eligible_review_events
+                eligible_review_count+=int(review_eligible)
+                if review_eligible and status is SlotStatus.DUPLICATE:
+                    reasons.add(PlanReason.HISTORICAL_DUPLICATE_REVIEW)
             elif checked>=plan.cutoff:
                 status=SlotStatus.EXPIRED
                 reasons.add(PlanReason.CUT_OFF)
