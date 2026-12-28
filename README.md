@@ -39,7 +39,7 @@ The test suite is local and deterministic. Do not add API keys or real market-or
 - `docs/` — architecture decisions, the roadmap and verified implementation status.
 - `.github/` — CI and contribution workflows.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+See [AGENTS.md](AGENTS.md) for repository-specific engineering instructions, [CONTRIBUTING.md](CONTRIBUTING.md) for contribution conventions, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## Scope and licence
 
