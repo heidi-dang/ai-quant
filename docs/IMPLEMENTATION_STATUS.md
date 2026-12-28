@@ -6,6 +6,8 @@ The [V10.1 roadmap](MASTER_ROADMAP.md) is the baseline specification. Its origin
 
 First milestone: offline domain definitions, paper-only risk validation, and deterministic tests. No real-money execution, no exchange credentials, no external data collection, and no application deployment.
 
+The final product target is market-connected: authorized real market data, validated exchange adapters, independent research and risk, paper/demo qualification, and separately authorized live readiness where permitted. None of these later integration stages is claimed complete by the current offline implementation.
+
 | Work package | Status | Evidence |
 | --- | --- | --- |
 | WP01 Immutable upstream baselines | Pending | Upstream dependency pins and licences remain to be qualified. |
