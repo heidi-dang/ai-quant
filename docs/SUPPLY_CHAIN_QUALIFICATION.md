@@ -127,3 +127,7 @@ For WP61/G19 still required:
 This first inventory deliberately reports `vulnerability_scan=NOT_RUN`,
 `signature_verification=NOT_RUN`, closure UNKNOWN and `g19_qualified=false`.
 No release or live trading authorization follows.
+
+## Integrated Sprint 09 candidate inventory
+
+The source candidate `489a889afc664836c87141e0a3d8f59bf0bf2a61` contains 187 committed regular files and 50 static import roots. All seven component entries and five requested archive hashes were independently verified against the exact locks. Canonical regeneration matched, with inventory SHA-256 `0be641397034635d73818438f9e7f237caecd0b8aa6003bb734e2d498d77b23e`. The private inventory is reproducible; this is not a signature, a vulnerability scan or complete runtime/software-distribution closure. G19 remains partial.
