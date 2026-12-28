@@ -15,11 +15,12 @@ from unittest.mock import patch
 
 from ai_quant.contracts import canonical_json
 from ai_quant.research_model_registry import (
-    ModelRegistry, ModelRegistryError, RevocationReason, register_model, revoke_model,
+    ModelRegistry, ModelRegistryError, ModelRevocation, RevocationReason,
+    register_model, revoke_model,
 )
 from ai_quant.research_registry_store import (
     RegistryEntry, RegistrySnapshot, RegistryStoreError, ResearchRegistryStore,
-    _MAX_ENTRIES, _manifest_wire,
+    _MAX_ENTRIES, _MAX_WIRE, _manifest_wire, _parse, _revocation_wire, _timestamp,
 )
 from tests.test_research_model_registry import material
 
@@ -174,6 +175,29 @@ class ResearchRegistryStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ModelRegistryError, "time do not match"):
                 store.register(before_creation, expected_manifest_sha256=before_creation.sha256,
                                now=self.now + timedelta(seconds=2))
+
+    def test_snapshot_rejects_registration_before_creation_and_revoked_successor(self):
+        first = self.manifest
+        with self.assertRaisesRegex(ModelRegistryError, "version or chronology"):
+            RegistrySnapshot(entries=(RegistryEntry(
+                first, first.created_at - timedelta(microseconds=1)),))
+
+        successor = material(version=2, predecessor=first.sha256)["manifest"]
+        first_entry = RegistryEntry(first, self.now)
+        successor_entry = RegistryEntry(successor, self.now + timedelta(seconds=2))
+        revocation = ModelRevocation(
+            first.model_id, first.version, first.sha256, RevocationReason.RETRACTED,
+            self.now + timedelta(seconds=1),
+        )
+        with self.assertRaisesRegex(ModelRegistryError, "follows revoked predecessor"):
+            RegistrySnapshot(entries=(first_entry, successor_entry),
+                             revocations=(revocation,))
+        # A successor registered at the same instant as a revocation is not
+        # later than the revocation under the registry's strict chronology rule.
+        same_time_successor = RegistryEntry(successor, revocation.recorded_at)
+        state = RegistrySnapshot(entries=(first_entry, same_time_successor),
+                                 revocations=(revocation,))
+        self.assertEqual(len(state.entries), 2)
 
     def test_revoked_lineage_blocks_successor_but_preserves_history(self):
         first = self.manifest
@@ -344,6 +368,48 @@ class ResearchRegistryStoreTests(unittest.TestCase):
                 with self.assertRaises(RegistryStoreError):
                     ResearchRegistryStore.open(directory)
 
+    def test_wire_parser_bounds_escapes_and_timestamp_canonicality(self):
+        escaped = canonical_json({"value": 'quote " slash \\ newline\n [ ] { }'})
+        self.assertEqual(_parse(escaped), {"value": 'quote " slash \\ newline\n [ ] { }'})
+        self.assertEqual(_parse(canonical_json({"a": {"b": {"c": 1}}})),
+                         {"a": {"b": {"c": 1}}})
+
+        malformed = (
+            None,
+            b"",
+            b"\xff",
+            b" " + canonical_json({"x": 1}),
+            b"]",
+            b"{",
+            b'{"x":"unfinished}',
+            b'{"a":{"b":{"c":{"d":1}}}}',
+            b'{"x":' + b"1" * 21 + b"}",
+            b'{"x":99999999999999999999}',
+            b'{"x":-9999999999999999999}',
+            b'{"x":1.0}',
+            b'{"x":NaN}',
+            b'{"x":1,"x":1}',
+            b"x" * (_MAX_WIRE + 1),
+        )
+        for raw in malformed:
+            with self.subTest(raw=raw if isinstance(raw, (bytes, type(None))) else type(raw)):
+                with self.assertRaises((TypeError, ValueError, UnicodeDecodeError)):
+                    _parse(raw)
+
+        for value in (None, 1, True):
+            with self.subTest(timestamp=value), self.assertRaises(ValueError):
+                _timestamp(value)
+        for value in ("2026-01-01T00:00:00+00:00",
+                      "2026-01-01T00:00:00.000000+00:00",
+                      "2026-01-01T01:00:00+01:00",
+                      "not-a-time"):
+            with self.subTest(timestamp=value), self.assertRaises(ValueError):
+                _timestamp(value)
+        self.assertEqual(_timestamp(timestamp_text(self.now)), self.now)
+
+        with self.assertRaises(TypeError):
+            _revocation_wire(object())
+
     def test_file_wal_schema_check_and_foreign_key_tamper_fail_open(self):
         for scenario in ("file", "wal", "row", "foreign_key", "app_id", "version",
                          "extra_trigger"):
@@ -503,6 +569,49 @@ class ResearchRegistryStoreTests(unittest.TestCase):
                         sha256(raw).hexdigest()))
         with self.assertRaises(RegistryStoreError):
             ResearchRegistryStore.open(directory)
+
+    def test_revocation_journal_reaches_bound_and_refuses_another_record(self):
+        directory = self.root / "revocation-bound"
+        directory.mkdir(mode=0o700)
+        manifests = tuple(
+            replace(self.manifest, model_id=f"revoked-bound-{index:03d}")
+            for index in range(_MAX_ENTRIES)
+        )
+        with ResearchRegistryStore.create(directory) as store:
+            path = store.database_path
+        registered_at = timestamp_text(self.now)
+        revoked_at = timestamp_text(self.now + timedelta(seconds=1))
+        entries = []
+        revocations = []
+        for position, manifest in enumerate(manifests, 1):
+            manifest_wire = _manifest_wire(manifest)
+            record = ModelRevocation(
+                manifest.model_id, manifest.version, manifest.sha256,
+                RevocationReason.RETRACTED, self.now + timedelta(seconds=1),
+            )
+            revocation_wire = _revocation_wire(record)
+            entries.append((manifest.model_id, manifest.version, position,
+                            manifest.sha256, registered_at, manifest_wire,
+                            sha256(manifest_wire).hexdigest()))
+            revocations.append((record.model_id, record.version, position,
+                                record.manifest_sha256, record.reason.value, revoked_at,
+                                revocation_wire, sha256(revocation_wire).hexdigest()))
+        with sqlite3.connect(path) as db:
+            db.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", entries)
+            db.executemany("INSERT INTO revocations VALUES(?,?,?,?,?,?,?,?)", revocations)
+        with ResearchRegistryStore.open(directory) as store:
+            snapshot = store.snapshot()
+            self.assertEqual(len(snapshot.entries), _MAX_ENTRIES)
+            self.assertEqual(len(snapshot.revocations), _MAX_ENTRIES)
+            with self.assertRaisesRegex(ModelRegistryError, "revocation bound"):
+                store.revoke(
+                    model_id="not-registered-at-full-cap", version=1,
+                    expected_manifest_sha256="0" * 64,
+                    reason=RevocationReason.RETRACTED,
+                    now=self.now + timedelta(seconds=2),
+                )
+        with ResearchRegistryStore.open(directory) as store:
+            self.assertEqual(len(store.snapshot().revocations), _MAX_ENTRIES)
 
     def test_invalid_typed_inputs_and_snapshot_validation(self):
         with self.assertRaises(TypeError):
