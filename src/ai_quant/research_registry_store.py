@@ -8,9 +8,11 @@ are enforced over the persisted metadata using exact SHA-256 evidence pins.
 
 A caller must independently validate full model evidence before presenting its
 manifest metadata here. This fixture detects inconsistent or tampered stored
-metadata, not an authenticated provenance or a malicious local database owner
-who coherently rewrites metadata and hashes. No training, service or promotion
-is performed.
+metadata, not authenticated provenance or a local owner who coherently
+rewrites metadata and hashes. A separately retained expected registry digest
+can detect a stale valid snapshot on open or read; without that independent
+pin, coherent rollback remains outside this fixture's guarantees. No training,
+service or promotion is performed.
 """
 
 from contextlib import contextmanager
@@ -39,6 +41,9 @@ _MAX_WIRE = 4096
 _MAX_DB_BYTES = 64 * 1024 * 1024
 _FILENAME = "research_registry.sqlite3"
 _APPLICATION_ID = 0x41515253
+# Version 2 binds registration time and both journal positions into the stored
+# evidence hashes. Earlier fixtures are not silently migrated or trusted.
+_STORE_VERSION = 2
 _FACTORY_TOKEN = object()
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _SCHEMA = (
@@ -204,6 +209,29 @@ def _digest(value: str) -> None:
 
 def _wire_hash(raw: bytes) -> str:
     return sha256(raw).hexdigest()
+
+
+def _entry_hash(raw: bytes, registered_at: datetime, position: int) -> str:
+    """Bind canonical manifest wire and immutable entry metadata."""
+    return canonical_hash({
+        "kind": "synthetic-registry-entry-v2", "manifest_wire_sha256": _wire_hash(raw),
+        "registered_at": registered_at, "position": position,
+    })
+
+
+def _revocation_hash(raw: bytes, position: int) -> str:
+    """Bind canonical revocation wire and its immutable journal position."""
+    return canonical_hash({
+        "kind": "synthetic-registry-revocation-v2", "revocation_wire_sha256": _wire_hash(raw),
+        "position": position,
+    })
+
+
+def _check_snapshot_pin(state: RegistrySnapshot, expected: str | None) -> None:
+    if expected is not None:
+        _digest(expected)
+        if not hmac.compare_digest(state.sha256, expected):
+            raise RegistryStoreError("Independent registry snapshot digest mismatch")
 
 
 def _manifest_wire(manifest: ModelManifest) -> bytes:
@@ -407,11 +435,14 @@ class ResearchRegistryStore:
         return cls._connect(path, initialize=True)
 
     @classmethod
-    def open(cls, directory: Path) -> "ResearchRegistryStore":
-        return cls._connect(_private_directory(directory), initialize=False)
+    def open(cls, directory: Path, *, expected_registry_sha256: str | None = None
+             ) -> "ResearchRegistryStore":
+        return cls._connect(_private_directory(directory), initialize=False,
+                            expected_registry_sha256=expected_registry_sha256)
 
     @classmethod
-    def _connect(cls, directory: Path, *, initialize: bool) -> "ResearchRegistryStore":
+    def _connect(cls, directory: Path, *, initialize: bool,
+                 expected_registry_sha256: str | None = None) -> "ResearchRegistryStore":
         file = directory / _FILENAME
         _private_file(file)
         conn = None
@@ -438,7 +469,7 @@ class ResearchRegistryStore:
                 for statement in _SCHEMA:
                     conn.execute(statement)
                 conn.execute("PRAGMA application_id=%d" % _APPLICATION_ID)
-                conn.execute("PRAGMA user_version=1")
+                conn.execute("PRAGMA user_version=%d" % _STORE_VERSION)
                 conn.commit()
                 directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
@@ -450,7 +481,7 @@ class ResearchRegistryStore:
                     raise RegistryStoreError("Registry fixture database integrity check failed")
                 if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
                     raise RegistryStoreError("Registry fixture foreign key evidence inconsistent")
-                store._load_snapshot()
+                _check_snapshot_pin(store._load_snapshot(), expected_registry_sha256)
             return store
         except sqlite3.Error as exc:
             if conn is not None:
@@ -474,12 +505,16 @@ class ResearchRegistryStore:
     @contextmanager
     def _transaction(self, *, writing: bool):
         try:
+            try:
+                _private_directory(self.database_path.parent)
+            except (OSError, ValueError) as exc:
+                raise RegistryStoreError("Registry fixture directory is no longer private") from exc
             info = _private_file(self.database_path)
             if (info.st_dev, info.st_ino) != self._identity:
                 raise RegistryStoreError("Registry fixture database identity changed")
             self._conn.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
             if (self._conn.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID
-                    or self._conn.execute("PRAGMA user_version").fetchone()[0] != 1
+                    or self._conn.execute("PRAGMA user_version").fetchone()[0] != _STORE_VERSION
                     or _schema_rows(self._conn) != _expected_schema()):
                 raise RegistryStoreError("Unexpected registry fixture schema")
             yield
@@ -511,7 +546,7 @@ class ResearchRegistryStore:
                 if (manifest.model_id != row["model_id"]
                         or manifest.version != row["version"]
                         or manifest.sha256 != row["manifest_sha256"]
-                        or _wire_hash(raw) != row["wire_sha256"]):
+                        or _entry_hash(raw, registered_at, index) != row["wire_sha256"]):
                     raise ValueError("Registry entry identity or digest mismatch")
                 entries.append(RegistryEntry(manifest, registered_at))
             rows = self._conn.execute(
@@ -536,7 +571,7 @@ class ResearchRegistryStore:
                         or record.manifest_sha256 != row["manifest_sha256"]
                         or record.reason.value != row["reason"]
                         or record.recorded_at != recorded_at
-                        or _wire_hash(raw) != row["wire_sha256"]):
+                        or _revocation_hash(raw, index) != row["wire_sha256"]):
                     raise ValueError("Registry revocation identity or digest mismatch")
                 revocations.append(record)
             return RegistrySnapshot(tuple(entries), tuple(revocations))
@@ -544,16 +579,18 @@ class ResearchRegistryStore:
             raise RegistryStoreError(
                 "Inconsistent registry metadata or revocation journal") from exc
 
-    def snapshot(self) -> RegistrySnapshot:
+    def snapshot(self, *, expected_registry_sha256: str | None = None) -> RegistrySnapshot:
         with self._transaction(writing=False):
-            return self._load_snapshot()
+            state = self._load_snapshot()
+            _check_snapshot_pin(state, expected_registry_sha256)
+            return state
 
     def _insert_entry(self, entry: RegistryEntry, raw: bytes, position: int) -> None:
         self._conn.execute(
             "INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
             (entry.manifest.model_id, entry.manifest.version, position,
              entry.manifest.sha256, _timestamp_text(entry.registered_at), raw,
-             _wire_hash(raw)),
+             _entry_hash(raw, entry.registered_at, position)),
         )
 
     def _insert_revocation(self, record: ModelRevocation, raw: bytes, position: int) -> None:
@@ -561,7 +598,7 @@ class ResearchRegistryStore:
             "INSERT INTO revocations VALUES(?,?,?,?,?,?,?,?)",
             (record.model_id, record.version, position, record.manifest_sha256,
              record.reason.value, _timestamp_text(record.recorded_at), raw,
-             _wire_hash(raw)),
+             _revocation_hash(raw, position)),
         )
 
     def register(self, manifest: ModelManifest, *, expected_manifest_sha256: str,
