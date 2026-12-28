@@ -92,6 +92,15 @@ echo "Existing financial balances preserved by migration 0004."
 AI_QUANT_PAPER_TEST_ROOT="$root" AI_QUANT_TEST_PSQL="$psql" \
     PYTHONPATH=src python3 -m unittest tests.integration.test_paper_authority -v 2>&1 | tee "$root/authority-tests.log"
 
+# Apply the reader bound without rewriting historical records.
+legacy_snapshot >"$root/before-event-bound-migration.txt"
+"$psql" -X -h "$root/socket" -p 5432 -U paper_fixture -d postgres \
+    -v ON_ERROR_STOP=1 -f "$repo/database/migrations/0005_paper_event_replay_bound.sql" >>"$root/migration.log" 2>&1
+legacy_snapshot >"$root/after-event-bound-migration.txt"
+cmp "$root/before-event-bound-migration.txt" "$root/after-event-bound-migration.txt"
+AI_QUANT_PAPER_TEST_ROOT="$root" AI_QUANT_TEST_PSQL="$psql" \
+    PYTHONPATH=src python3 -m unittest tests.test_sprint04_adversarial.Sprint04InboxBoundTests -v 2>&1 | tee "$root/event-bound-tests.log"
+
 # Verify all committed evidence survives a full private shutdown/start.
 snapshot() {
     "$psql" -X -qAt -h "$root/socket" -p 5432 -U paper_fixture -d postgres \

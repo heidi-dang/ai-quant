@@ -45,3 +45,8 @@ All red and skipped cases are retained as explicit evidence. An integration cand
 ## Remaining limitations
 
 The synthetic namespace, content digests, caller-supplied permission and observation times are not proof of actual origin, authorized external data collection or revocation registry integrity. Current permission must come from an independently controlled record and trustworthy time. A single normalized page does not guarantee complete cross-page market sequence. The adapter checks a disposable fixture and does not establish authoritative roles, concurrency correctness or account permission. Durable order events and a matching terminal settlement do not qualify real venue reconciliation, live orders, portfolio risk or full position accounting. No production adversarial fixture or release gate is accepted. LIVE_TRADING_ENABLED=false; RELEASE_QUALIFIED=false.
+
+
+## Integrated result
+
+All seven offline adversarial methods passed after the integration fixes. The opt-in table constraint test passed against PostgreSQL 16.16 after migration 0005, and a separate actual driver regression confirmed that a stored fill cannot be replaced or settled prematurely through the legacy API. The migration applies a validating constraint, so any pre-existing oversized inbox would fail migration instead of losing evidence. The rights check distinguishes a replay cutoff from the independently supplied current check time and binds the latter to the decision. The current rights registry itself is not yet authenticated. No production fixture or release gate is accepted.

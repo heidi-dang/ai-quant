@@ -42,3 +42,8 @@ On the qualification workstation, the default test initially failed because the 
 - Independently test no ability to reach exchange order endpoints, access secrets, change settings, authorize execution or mutate authoritative state through the actual deployed research entry point. Continue synthetic-only input while venue rights and eligibility are unknown.
 
 WP04/G13, release qualification and live authorization remain pending. `LIVE_TRADING_ENABLED=false` and `RELEASE_QUALIFIED=false`.
+
+
+## Integrated sprint 04 result
+
+The integration candidate extends the isolated package to ten selected modules, including the cost-adjusted synthetic baseline, and checks that nine excluded authority/composite modules cannot be imported. The independently tested PostgreSQL fixture now applies migrations 0001–0005. In addition to the nine original denials, the research role cannot activate a mandate, authorize an intent, consume an authorization or assume the admission role. All thirteen attempts returned SQLSTATE 42501, and the financial snapshot was unchanged. All three kernel socket-creation denials and synthetic baseline replay passed again on the qualification workstation. The three new capability roles are guarded fixture-only roles; no real account identity or tenant access policy has been qualified. The original scope and production limitations above still apply.
