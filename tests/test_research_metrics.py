@@ -103,6 +103,10 @@ class ResearchMetricsTests(unittest.TestCase):
         )
         self.assertFalse(receipt.model_promoted)
 
+    def test_exact_zero_net_is_not_a_win(self):
+        tied = OutcomeRecord("tie", True, Decimal("0"), at(1), DIGEST)
+        self.assertFalse(tied.won)
+
     def test_zero_one_probabilities_without_silent_clipping(self):
         one = evaluate(fixture(train=(1, 1), validation=(1, 2), holdout=(1, -1)))
         self.assertEqual(one.training_probability, Decimal("1"))

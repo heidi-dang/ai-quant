@@ -25,7 +25,8 @@ RECONCILED_ADMITTER = "paper_backup_reconciled_admitter"
 GROUPS = ("ai_quant_paper_mandate_admin", "ai_quant_paper_authorizer",
           "ai_quant_paper_admitter", "ai_quant_paper_position_recorder",
           "ai_quant_paper_reconciler", "ai_quant_paper_risk_reader",
-          "ai_quant_paper_recovery_recorder", "ai_quant_paper_reconciled_admitter")
+          "ai_quant_paper_recovery_recorder", "ai_quant_paper_reconciled_admitter",
+          "ai_quant_paper_disposal_recorder")
 
 # Explicit baseline, not a routine that silently applies later migrations.
 MIGRATIONS = (
@@ -34,7 +35,7 @@ MIGRATIONS = (
     "0006_paper_position_acquisition.sql", "0007_paper_bound_admission.sql",
     "0008_paper_locked_risk.sql", "0009_paper_fill_identity.sql",
     "0010_paper_risk_snapshot.sql", "0011_paper_recovery_journal.sql",
-    "0012_paper_reconciled_admission.sql",
+    "0012_paper_reconciled_admission.sql", "0013_paper_disposal.sql",
 )
 REQUIRED = {
     "sleeves", "balances", "reservations", "settlements", "settlement_journal",
@@ -43,6 +44,8 @@ REQUIRED = {
     "position_acquisitions", "position_balances", "bound_risk_receipts",
     "position_fill_identities", "risk_snapshots", "recovery_journal",
     "reconciled_admission_receipts",
+    "hypothetical_disposals", "hypothetical_disposal_fills", "hypothetical_fifo_matches",
+    "hypothetical_fifo_lots", "hypothetical_disposal_journal", "hypothetical_disposal_balances",
 }
 
 
@@ -202,6 +205,7 @@ def seed(cluster):
     from ai_quant.paper_workflow import FixtureRequest, _admit, candidate_intent_wire
     from ai_quant.paper_recovery import RecoveryIntent, RecoveryEvent, RecoveryKind
     from ai_quant.recovery_wire import serialize_recovery_event
+    from ai_quant.paper_disposal import SellFill, TerminalDisposal, _plain
 
     d = Decimal
     pending_statement = None
@@ -209,6 +213,7 @@ def seed(cluster):
     recovery_intent = None
     reconciled_pending = None
     reconciled_historical = None
+    disposal_statement = None
     for suffix in ("settled", "reserved", "unconsumed", "reconciled", "reconciled-unconsumed"):
         sleeve = "backup-" + suffix
         scope = Scope(sleeve, Environment.PAPER)
@@ -335,10 +340,48 @@ def seed(cluster):
              f"1,{state['state_revision']},{literal(observed)}::timestamptz,"
              f"{literal(observed)}::timestamptz+interval '60 seconds',{args},false,0)")=="t",
              "Fixture risk snapshot")
+        # The 0013 sale is hypothetical only: acquired cost remains committed.
+        stamp = now+timedelta(seconds=3)
+        sell = SellFill("backup-sell",1,stamp,d("0.75"),d("21"),d("0.05"))
+        sale = TerminalDisposal(str(uuid4()),scope,req.instrument,d("0.75"),"filled",
+            stamp,(sell,),d("0.75"),d("15.75"),d("0.05"))
+        disposal_wire = canonical_json({"schema_version":1,"kind":"hypothetical_terminal_disposal",
+                                        "evidence":_plain(sale)}).decode()
+        disposal_statement = (f"SELECT paper_ledger.record_hypothetical_disposal('paper',{literal(sleeve)},"
+                              f"{literal(disposal_wire)},{literal(sale.evidence_digest)})")
+        cash_before=cluster.sql("SELECT available_cash_aud,reserved_cash_aud,consumed_cash_aud "
+                               "FROM paper_ledger.balances WHERE sleeve_id='backup-settled'")
+        require(cluster.role_sql(GROUPS[8],disposal_statement)=="t","Fixture FIFO disposal")
+        require(cluster.role_sql(GROUPS[8],disposal_statement)=="f","Fixture historical FIFO replay")
+        require(cluster.sql("SELECT available_cash_aud,reserved_cash_aud,consumed_cash_aud "
+                           "FROM paper_ledger.balances WHERE sleeve_id='backup-settled'")==cash_before,
+                "Hypothetical proceeds changed spendable cash")
+    verify_disposal_projection(cluster)
     require(all(item is not None for item in (pending_statement, unresolved_statement,
-            recovery_intent, reconciled_pending, reconciled_historical)),
+            recovery_intent, reconciled_pending, reconciled_historical, disposal_statement)),
             "Missing legacy or reconciled pending/recovery fixture")
-    return pending_statement, unresolved_statement, recovery_intent, reconciled_pending, reconciled_historical
+    return pending_statement, unresolved_statement, recovery_intent, reconciled_pending, reconciled_historical, disposal_statement
+
+
+def verify_disposal_projection(cluster):
+    row = cluster.role_sql(GROUPS[8],
+        "SELECT actual_available_cash_aud,actual_consumed_cash_aud,hypothetical_net_proceeds_aud,"
+        "hypothetical_available_cash_aud,hypothetical_remaining_basis_aud,hypothetical_realized_pnl_aud "
+        "FROM paper_ledger.hypothetical_disposal_balances WHERE sleeve_id='backup-settled'")
+    require(tuple(map(Decimal,row.split("|"))) == tuple(map(Decimal,
+        ("961.5", "38.5", "15.7", "977.2", "24.0625", "1.2625"))),
+        "Unexpected hypothetical disposal balance or spendable cash")
+    require(cluster.role_sql(GROUPS[8],
+        "SELECT count(*)=3 AND sum(debit_aud-credit_aud)=0 FROM paper_ledger.hypothetical_disposal_journal "
+        "WHERE sleeve_id='backup-settled'")=="t","Unbalanced hypothetical disposal journal")
+    require(cluster.role_sql(GROUPS[8],
+        "SELECT count(*)=1 AND sum(quantity)=0.75 AND sum(allocated_principal_aud)=14.25 "
+        "AND sum(allocated_fees_aud)=0.1875 FROM paper_ledger.hypothetical_fifo_matches "
+        "WHERE sleeve_id='backup-settled'")=="t","Restored exact FIFO basis differs")
+    require(cluster.role_sql(GROUPS[8],
+        "SELECT NOT basis_complete AND hypothetical_available_cash_aud IS NULL "
+        "AND hypothetical_remaining_basis_aud IS NULL FROM paper_ledger.hypothetical_disposal_balances "
+        "WHERE sleeve_id='backup-reserved'")=="t","Unknown recovery exposure became usable")
 
 
 def check_fixture():
@@ -365,12 +408,14 @@ def check_fixture():
             migration_hashes[name] = hashlib.sha256(raw).hexdigest()
             source.sql(raw.decode())
         source.admission_login(True)
-        pending, unresolved, recovery_intent, reconciled_pending, reconciled_historical = seed(source)
+        pending, unresolved, recovery_intent, reconciled_pending, reconciled_historical, disposal_replay = seed(source)
         cutoff = source.sql("SELECT clock_timestamp()")
         expected = source.snapshot()
         for name in ("bound_risk_receipts", "settlements", "event_inbox", "position_acquisitions",
                      "position_fill_identities", "authorization_consumptions", "risk_snapshots", "recovery_journal",
-                     "reconciled_admission_receipts"):
+                     "reconciled_admission_receipts", "hypothetical_disposals", "hypothetical_disposal_fills",
+                     "hypothetical_fifo_matches", "hypothetical_fifo_lots", "hypothetical_disposal_journal",
+                     "hypothetical_disposal_balances"):
             require(expected[name]["count"] > 0, f"Empty required seeded relation: {name}")
         require(expected["reconciled_admission_receipts"]["count"] == 1,
                 "Expected one committed reconciled receipt before backup")
@@ -419,7 +464,7 @@ def check_fixture():
             require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
                     "Restored admission login unexpectedly enabled")
         actual = dest.snapshot()
-        for relation in ("balances", "reconciled_admission_receipts"):
+        for relation in ("balances", "reconciled_admission_receipts", "hypothetical_fifo_matches"):
             differing = dict(actual)
             differing[relation] = {"count": -1, "sha256": "0" * 64}
             try:
@@ -433,6 +478,7 @@ def check_fixture():
             require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
                     "Mismatched reconciliation did not leave both admission paths fenced")
         reconciliation_gate(expected, actual)
+        verify_disposal_projection(dest)
         from ai_quant.paper_recovery import RecoveryStatus, replay_recovery
         from ai_quant.recovery_wire import parse_recovery_event
         recovery_rows = dest.role_sql(GROUPS[6],
@@ -472,8 +518,18 @@ def check_fixture():
                     "Restored legacy/reconciled admission ACL separation differs")
         require(dest.sql(reconciled_historical, login=RECONCILED_ADMITTER) == "f",
                 "Restored historical reconciled receipt must replay without reauthorization")
+        for login in (ADMITTER,RECONCILED_ADMITTER):
+            denied=dest.query(disposal_replay,login=login,check=False)
+            require(denied.returncode != 0 and "permission denied" in denied.stderr,
+                    "Restored admission login can access disposal recording")
+        denied=dest.query(f"SET ROLE {GROUPS[8]}; {pending}",check=False)
+        require(denied.returncode != 0 and "permission denied" in denied.stderr,
+                "Restored disposal role can access admission")
+        require(dest.role_sql(GROUPS[8],disposal_replay)=="f",
+                "Restored hypothetical disposal must replay without new effects")
+        verify_disposal_projection(dest)
         require(dest.snapshot() == actual,
-                "Historical reconciled replay or denied admission changed restored evidence")
+                "Historical reconciled/disposal replay or denied admission changed restored evidence")
         require(dest.sql(pending, login=ADMITTER) == "t", "Post-reconciliation legacy admission")
         require(dest.sql(pending, login=ADMITTER) == "f", "Post-restore legacy idempotency")
         require(dest.sql(reconciled_pending, login=RECONCILED_ADMITTER) == "t",
@@ -489,6 +545,9 @@ def check_fixture():
             "restored_legacy_admission_fenced": True, "restored_reconciled_admission_fenced": True,
             "restored_recovery_scope_unresolved": True, "restored_admission_acl_separation": True,
             "historical_reconciled_replay_unchanged": True,
+            "historical_hypothetical_disposal_replay_unchanged": True,
+            "restored_hypothetical_disposal_acl_separation": True,
+            "restored_hypothetical_disposal_cash_and_basis_exact": True,
             "post_restore_reconciled_admission_exactly_once": True,
             "post_restore_reconciled_receipt_count": expected_count,
         })
@@ -497,7 +556,7 @@ def check_fixture():
         print(f"Dump seconds={backup_elapsed:.6f}; gate-ready seconds={gate_elapsed:.6f}; "
               f"fixture RTO seconds={rto:.6f}; quiescent RPO lost committed transactions=0")
         print("Unknown recovery journal restored and still fenced; independent legacy and 0012 sleeves admitted once")
-        print("Historical reconciled receipt replay preserved all restored relation hashes")
+        print("Historical reconciled and hypothetical disposal replay preserved all restored relation hashes")
         print("Both admission logins fenced until exact reconciliation; role ACL separation preserved")
     finally:
         try:

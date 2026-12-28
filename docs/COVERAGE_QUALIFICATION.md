@@ -176,3 +176,15 @@ The new research and financial modules expanded the critical scope from 1,574 to
 | Critical branches | 2,170 / 2,252 | 96.36% |
 
 Candidate `89a1704dc52f9b538b6cb436108c00ca27998737`, coverage.py 7.10.7, CPython 3.12.3, PostgreSQL 16.16. The runner instrumented both authority-driver fixtures using independent socket-only clusters, each with its own fixed fixture database. Both stopped. The full instrumented suite had 694 discovered methods, 584 passed, zero failures/errors and 110 explicit skips. Both numeric thresholds passed but the harness correctly returns exit 1 while skips remain. The separate uninstrumented suite verified the 549 offline and retained-artifact methods, 18 legacy and 19 reconciled driver methods, and the previously qualified unchanged 105 migration and three G11 test methods. Hosted CI reruns the database suite and G11. Full invariant and mutation qualification remain pending; G20 is partial.
+
+## Integrated Sprint 10 remeasurement
+
+The critical branch inventory expanded to 2,602 with the synthetic portfolio breakers, trial-control, uncertainty and research worker fixture. On candidate `563b0adee9279ad133cdf7347cbe7ac73469844a`, coverage.py 7.10.7 instrumented the dual private driver fixtures and all enabled Python tests.
+
+| Metric | Covered / total | Result |
+|---|---:|---:|
+| Overall lines | 8,784 / 8,970 | 97.93% |
+| All branches | 2,943 / 3,126 | 94.15% |
+| Critical branches | 2,478 / 2,602 | 95.23% |
+
+Both numeric thresholds met without exclusions. 761 discovered methods, 641 successful instrumented methods, 120 explicit skips, zero failures/errors. Both socket-only clusters stopped. The separate local runs verified the 606 offline and retained-evidence methods, 115 migration methods through 0013, 18 legacy and 19 reconciled driver methods and three actual G11 methods. Six narrowly reviewed synthetic mutations were individually detected at the intended assertion; see [mutation qualification](MUTATION_QUALIFICATION.md). The full G20 invariant, SQL branch and mutation catalogue is not qualified.

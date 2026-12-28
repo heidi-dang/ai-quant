@@ -398,6 +398,19 @@ class RoadmapEvidenceTests(unittest.TestCase):
             self.assertIs(receipt[key], True)
         self.assertGreater(receipt["rto_seconds"],receipt["gate_ready_seconds"])
 
+    def test_current_disposal_concurrency_and_recovery_receipts(self):
+        g11 = validate_receipt((DOCS/"evidence/G11-PAPER-S10-20261228.json").read_bytes(), migration_bytes(13))
+        self.assertTrue(g11["reconciled_admission_mode"])
+        old = validate_receipt((DOCS/"evidence/G11-PAPER-S08-20261228.json").read_bytes(), migration_bytes(12))
+        self.assertEqual(g11["case_evidence_sha256"], old["case_evidence_sha256"])
+        recovery = json.loads((DOCS/"evidence/G17-PAPER-S10-20261228.json").read_text())
+        self.assertEqual(recovery["migration_sha256"], g11["migration_sha256"])
+        self.assertEqual(len(recovery["snapshots"]),25)
+        self.assertEqual(recovery["snapshots"]["hypothetical_disposals"]["count"],1)
+        self.assertEqual(recovery["rpo_lost_committed_transactions"],0)
+        for key in ("historical_hypothetical_disposal_replay_unchanged", "restored_hypothetical_disposal_acl_separation", "restored_hypothetical_disposal_cash_and_basis_exact", "historical_reconciled_replay_unchanged", "restored_recovery_scope_unresolved", "source_and_restore_stopped", "tampered_and_truncated_refused"):
+            self.assertIs(recovery[key],True)
+
     def test_current_concurrency_and_recovery_receipts(self):
         rerun = validate_receipt((DOCS/"evidence/G11-PAPER-S07-20261228.json").read_bytes(), migration_bytes(11))
         prior = validate_receipt(RECEIPT.read_bytes(), migration_bytes())

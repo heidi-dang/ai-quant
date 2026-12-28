@@ -27,12 +27,12 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP19 | Liquidity/costs | Partial | Exact fresh synthetic book-depth cost estimate with fees, slippage, partial/no fill; actual venue/funding/FX not qualified. |
 | WP20 | Baseline strategies | Partial | No-trade and scheduled after-cost synthetic baselines; full validation remains pending. |
 | WP21 | Probability | Partial | Training prior and held-out synthetic calibration; effective support and actual distribution unqualified. |
-| WP22 | Uncertainty | Pending | See master roadmap acceptance criteria. |
+| WP22 | Uncertainty | Partial | Seeded synthetic block-bootstrap, bounded sample support and abstention; dependence and real outcome calibration pending. |
 | WP23 | Chronological validation | Partial | Chronological split, precommitment digests and purge; independent locked holdout pending. |
 | WP24 | Model registry | Partial | Typed immutable synthetic version/dataset/feature/code/artifact/rights pins, abstention and quarantine; durable registry and independent real holdout pending. |
 | WP25 | Strategy contracts | Partial | Bounded immutable declarative strategy, explicit exit/invalidation and evidence timing; non-actionable synthetic hypotheses only. |
 | WP26 | Backtesting | Partial | Deterministic synthetic replay and baseline evaluation; full historical backtest pending. |
-| WP27 | Overfit controls | Pending | See master roadmap acceptance criteria. |
+| WP27 | Overfit controls | Partial | Immutable declared synthetic trial ledger, selection correction and single-use holdout evidence; independent durable holdout and actual trial qualification pending. |
 | WP28 | Nautilus integration | Pending | See master roadmap acceptance criteria. |
 | WP29 | Digital twins | Partial | Synthetic trades, bars and immutable spot book recovery; actual venue and derivative fidelity unqualified. |
 | WP30 | Stress simulation | Pending | See master roadmap acceptance criteria. |
@@ -40,9 +40,9 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP32 | Promotion | Pending | See master roadmap acceptance criteria. |
 | WP33 | Exact double-entry ledger | Partial | Balanced paper settlement journal and immutable evidence; full multi-currency double-entry pending. |
 | WP34 | Capital isolation | Partial | Scope-locked paper balances and restricted roles; tenant/account/collateral isolation pending. |
-| WP35 | Atomic reservations | Accepted | Paper scope 8a0a5b1: lock-bound reservation, F11 both orders and G11 10,000 interleavings; [receipt](evidence/G11-PAPER-20261228.json). Reconciled admission requalified in [Sprint 08](evidence/G11-PAPER-S08-20261228.json). |
+| WP35 | Atomic reservations | Accepted | Paper scope 8a0a5b1: lock-bound reservation, F11 both orders and G11 10,000 interleavings; [receipt](evidence/G11-PAPER-20261228.json). Current 0013 schema requalified in [Sprint 10](evidence/G11-PAPER-S10-20261228.json). |
 | WP36 | Exposure | Partial | Exact linked-group and portfolio exposure assessment; external marks/correlation authority pending. |
-| WP37 | Cost accounting | Partial | Exact settlement, acquisition and hypothetical FIFO cost basis; durable sale/FX/funding pending. |
+| WP37 | Cost accounting | Partial | Durable segregated hypothetical FIFO disposal with exact fee and balanced projection receipts; spendable capital unchanged, actual sale/FX/funding pending. |
 | WP38 | Independent risk | Partial | Separate actual Python role driver and current reconciled SQL admission; unvalued holdings block; external valuation and production authority pending. |
 | WP39 | Immutable authorization | Partial | Immutable grant, snapshot, epoch, expiry, candidate and consumption receipts; authenticated owner authorization pending. |
 | WP40 | Durable lifecycle | Partial | Immutable event inbox, terminal settlement and acquisition; actual venue lost-ack/reconciliation pending. |
@@ -67,12 +67,12 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP59 | Execution faults | Partial | Synthetic invalid prefix, duplicates, late expiry and rollback; full execution fault catalogue pending. |
 | WP60 | Backup/recovery | Partial | Private logical backup/restore and recovery gate verified; encrypted versioned production backups pending. |
 | WP61 | Supply chain | Partial | Reproducible committed source/dependency inventory, exact seven component pins and five artifact hashes; vulnerability scan, signatures and full closure pending. |
-| WP62 | Host performance | Pending | See master roadmap acceptance criteria. |
+| WP62 | Host performance | Partial | Actual host 600 validated synthetic indicator/depth/rate/journal latency samples; end-to-end ingress/risk/MCP and load qualification pending. |
 | WP63 | Soak | Pending | See master roadmap acceptance criteria. |
 | WP64 | Release evidence | Partial | Per-sprint reproducible evidence; signed full release bundle pending. |
 | WP65 | Advanced capital/collateral/liabilities | Partial | Exact synthetic liabilities, conservative currency marks, directional FX and cost reconciliation; actual FX/collateral/margin tiers pending. |
 | WP66 | Capability-specific degradation | Pending | See master roadmap acceptance criteria. |
-| WP67 | Autonomous research lifecycle | Partial | Actual SQLite atomic journal and fenced publication receipts, close/reopen and competing-session evidence; deployed worker and 24-hour continuity pending. |
+| WP67 | Autonomous research lifecycle | Partial | Bounded synthetic fixture computation and verified artifact bytes, durable SQLite logical receipt/fences; actual deployed worker and 24-hour continuity pending. |
 | WP68 | MCP authority registry | Partial | All 48 typed nonfinancial capability names and 480-case offline role/environment matrix; actual MCP authentication and isolation pending. |
 | WP69 | Workload isolation | Pending | See master roadmap acceptance criteria. |
 | WP70 | Advanced fault injection | Partial | Independent synthetic adversarial and fault fixtures; full F25–40 catalogue pending. |
@@ -82,7 +82,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP74 | Risk sizing | Partial | Exact notional/lot/risk checks; full sizing and derivative oracle pending. |
 | WP75 | Stops/exits | Partial | Synthetic long entry/stop constraints and hypothetical disposals; protective exit dispatch not qualified. |
 | WP76 | R/R and expectancy | Partial | Cost-adjusted baseline and conditional outcomes; real strategy expectancy/SR not qualified. |
-| WP77 | Drawdown and portfolio breakers | Pending | See master roadmap acceptance criteria. |
+| WP77 | Drawdown and portfolio breakers | Partial | Exact cashflow-adjusted synthetic HWM, UTC session loss budgets, correlated risk and explicit review latch; F51–53 verified, full deployed controls pending. |
 | WP78 | Futures/leverage | Pending | See master roadmap acceptance criteria. |
 | WP79 | Signal certification | Pending | See master roadmap acceptance criteria. |
 | WP80 | Professional benchmark suite | Partial | Seeded independent numerical tests; complete benchmark programme pending. |
@@ -113,27 +113,27 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G04 | Market recovery | Partial | Synthetic snapshot/delta recovery, clock/sequence gaps, reconnect and malformed book tests; authenticated source and venue transport pending. |
 | G05 | Financial arithmetic | Partial | Exact synthetic money and settlement/acquisition oracles; complete FX/funding/precision pending. |
 | G06 | Model reproducibility | Partial | Synthetic indicator/regime and model evidence digest verification; actual model artifact reproducibility pending. |
-| G07 | Calibration | Partial | Training-only/holdout identity and existing metrics; independent locked OOS skill and actual calibration pending. |
-| G08 | Leakage/overfit | Partial | Causal features, decision-cutoff DSL, chronological split/purge and no-lookahead checks; five folds/trial correction/locked holdout pending. |
+| G07 | Calibration | Partial | Synthetic training-only outcome, bootstrap uncertainty and holdout identity; independent locked OOS skill and actual calibration pending. |
+| G08 | Leakage/overfit | Partial | Causal features and synthetic preregistered trial correction/single-use holdout evidence; actual five-fold and independent durable holdout qualification pending. |
 | G09 | Twin fidelity | Partial | Synthetic depth/cash/slippage/fee estimates and paper-fill fixture; complete fidelity/authorized demo comparison pending. |
 | G10 | Invariants | Partial | Selected financial invariants and role tests, full I01–40 catalogue pending. |
-| G11 | Atomic concurrency | Accepted | Paper scope 8a0a5b1: 10,000 real PostgreSQL interleavings, 20,000 replays, no overspend/duplicates; [receipt](evidence/G11-PAPER-20261228.json). Latest reconciled-mode [receipt details](evidence/G11-PAPER-S08-20261228.json). |
+| G11 | Atomic concurrency | Accepted | Paper scope 8a0a5b1: 10,000 real PostgreSQL interleavings, 20,000 replays, no overspend/duplicates; [receipt](evidence/G11-PAPER-20261228.json). Latest reconciled-mode [receipt details](evidence/G11-PAPER-S10-20261228.json). |
 | G12 | Order reconciliation | Partial | Durable hypothetical lost-ack journal and restart, late-fill proof and scope fence; complete actual venue matrix pending. |
 | G13 | Isolation | Partial | Child-only socket guard, 20 authority imports denied, 29 private SQL privilege checks; deployed isolation matrix pending. |
 | G14 | Human authorization | Partial | Digest/expiry/revoke/role fixture; authenticated owner and complete matrix pending. |
 | G15 | Four-value mandate | Partial | Four values and caps; UI/protective exits pending. |
 | G16 | Dot/tunnel | Pending | See master roadmap acceptance criteria. |
-| G17 | Recovery | Accepted | Paper scope a9d1768: 19 relations reconciled, both paths fenced, unknown recovery held, quiescent RPO zero lost effects, RTO 1.426 s; [receipt](evidence/G17-PAPER-S08-20261228.json). |
+| G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Pending | See master roadmap acceptance criteria. |
 | G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 694 verified methods; numeric Python coverage 98.09% lines and 96.36% expanded critical branches; complete invariant/mutation qualification pending. |
-| G21 | Host benchmark | Partial | Weighted sliding-window synthetic rate budget and 1,000-case oracle; actual host performance and provider throttle qualification pending. |
+| G20 | Test adequacy | Partial | 761 verified methods; 97.93% Python lines and 95.23% expanded critical branches; six exact synthetic mutant checks, full invariant/mutation catalogue pending. |
+| G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
 | G24 | Live readiness | Conditional | Independent legal/provider/account and security qualification; no funded action authorized. |
 | G25 | Advanced accounting/portfolio | Partial | Exact synthetic cost, liabilities, group risk evidence; FX/collateral/derivative oracle pending. |
 | G26 | Degradation | Pending | See master roadmap acceptance criteria. |
-| G27 | Research continuity | Partial | Local SQLite journal survives close/reopen and fenced competing claims, exact artifact receipt; deployed worker and 24-hour outage qualification pending. |
+| G27 | Research continuity | Partial | Actual deterministic fixture computations and durable logical receipts, restart/fence/replay checks; deployed worker and 24-hour outage qualification pending. |
 | G28 | Authority | Partial | 480-case typed offline capability matrix for 48 tools plus database role denies; actual authenticated MCP runtime pending. |
 | G29 | Resource containment | Pending | See master roadmap acceptance criteria. |
 | G30 | Fault containment | Partial | Rollback and negative fixtures; full F25–40 and fault containment pending. |
@@ -141,7 +141,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G32 | Professional rulebook | Partial | 40 typed rule receipts and fail-closed aggregation; only seven synthetic passes, independent full rule qualification pending. |
 | G33 | Sizing and leverage | Partial | Exact risk/notional/lot caps; full sizing and leverage qualification pending. |
 | G34 | Signal evidence | Pending | See master roadmap acceptance criteria. |
-| G35 | Loss and discipline | Partial | Some exposure limits and clock/revoke checks; breaker and discipline suite pending. |
+| G35 | Loss and discipline | Partial | Exact synthetic F51–53 loss/drawdown and correlated exposure checks; additional stop/overtrade and authoritative deployment pending. |
 | G36 | Drift | Pending | See master roadmap acceptance criteria. |
 | G37 | Strategy/model lineage | Partial | Immutable synthetic strategy DSL/model lineage, exact artifact digests and quarantine; signed independent promotion/rights rollback pending. |
 | G38 | Upgrades/rollback | Partial | Verified forward migration and restart; actual backup/rollback and mixed version pending. |

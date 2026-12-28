@@ -43,6 +43,7 @@ MIGRATIONS=(
     "0004_paper_authority.sql","0005_paper_event_replay_bound.sql","0006_paper_position_acquisition.sql",
     "0007_paper_bound_admission.sql","0008_paper_locked_risk.sql","0009_paper_fill_identity.sql",
     "0010_paper_risk_snapshot.sql","0011_paper_recovery_journal.sql","0012_paper_reconciled_admission.sql",
+    "0013_paper_disposal.sql",
 )
 
 
