@@ -111,6 +111,7 @@ class AdaptivePins:
     split_sha256: str
     training_policy_sha256: str
     training_view_sha256: str
+    training_commitment_sha256: str
     training_code_sha256: str
     training_receipt_sha256: str
     model_registry_sha256: str
@@ -126,8 +127,12 @@ class AdaptivePins:
             _digest(getattr(self,field.name))
 
     @classmethod
-    def from_inputs(cls,inputs,training_receipt_sha256,*,training_view_sha256,training_code_sha256):
-        """Construct content pins for a fixture custodian, not independent authority."""
+    def from_inputs(cls,inputs,training_receipt_sha256,*,training_view_sha256,expected_commitment_sha256,training_code_sha256):
+        """Construct content pins for a fixture custodian, not independent authority.
+
+        The commitment pin is retained independently at the trusted projection
+        boundary before fitting, never generated from a later supplied view.
+        """
         if type(inputs) is not AdaptiveInputs:
             raise TypeError("Typed pipeline preimages required")
         return cls(inputs.knowledge.sha256,inputs.dossier.sha256,
@@ -135,7 +140,7 @@ class AdaptivePins:
                 "submissions":[s.work_sha256 for s in inputs.submissions]}),
             current_rights_sha256(inputs.current_rights),inputs.dataset.sha256,inputs.experiment.sha256,
             inputs.split.provenance_sha256,inputs.training_policy.sha256,training_view_sha256,
-            training_code_sha256,training_receipt_sha256,inputs.model_registry.sha256,
+            expected_commitment_sha256,training_code_sha256,training_receipt_sha256,inputs.model_registry.sha256,
             holdout_ledger_sha256(inputs.holdout_ledger),inputs.validation.sha256,inputs.history.sha256,
             inputs.outcome_plan.digest,canonical_hash({"kind":"adaptive-outcomes-v1",
                 "observations":[o.digest for o in inputs.outcome_observations]}),
@@ -208,7 +213,7 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
         return AdaptiveReceipt(status,pins.sha256,checked,inputs.incident,tuple(stages))
     if pins.sha256!=expected_pins_sha256 or pins!=AdaptivePins.from_inputs(inputs,
             pins.training_receipt_sha256,training_view_sha256=pins.training_view_sha256,
-            training_code_sha256=pins.training_code_sha256):
+            expected_commitment_sha256=pins.training_commitment_sha256,training_code_sha256=pins.training_code_sha256):
         return finish(AdaptiveStatus.PIN_STOP)
     if inputs.incident is not IncidentState.CLEAR:
         return finish(AdaptiveStatus.INCIDENT_STOP)
@@ -243,7 +248,7 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
         stages.append(("source-claim",canonical_hash({"kind":"adaptive-scoped-claim-experiment-v1",
             "current_claim":dossier.provenance_sha256,"historical_claim":historical_claim.provenance_sha256,
             "dossier":pins.dossier_sha256,"dataset":pins.dataset_sha256,"experiment":pins.experiment_sha256,
-            "training_policy":pins.training_policy_sha256})))
+            "training_policy":pins.training_policy_sha256,"training_commitment":pins.training_commitment_sha256})))
     except (TypeError,ValueError):
         return finish(AdaptiveStatus.SOURCE_STOP)
 
@@ -251,13 +256,16 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
         view=prepare_training_view(inputs.dataset,inputs.experiment,inputs.split,inputs.training_policy,
             expected_dataset_sha256=pins.dataset_sha256,expected_experiment_sha256=pins.experiment_sha256,
             expected_split_sha256=pins.split_sha256,expected_policy_sha256=pins.training_policy_sha256)
-        if view.sha256!=pins.training_view_sha256:
+        if (view.sha256!=pins.training_view_sha256
+                or view.commitment.sha256!=pins.training_commitment_sha256):
             return finish(AdaptiveStatus.TRAINING_STOP)
-        stages.append(("frozen-training-view",view.sha256))
+        stages.append(("frozen-training-view",canonical_hash({
+            "kind":"adaptive-committed-training-view-v1","view":view.sha256,
+            "commitment":pins.training_commitment_sha256,"experiment":pins.experiment_sha256})))
         fit=fit_challenger(view,inputs.training_policy,expected_view_sha256=pins.training_view_sha256,
-            expected_policy_sha256=pins.training_policy_sha256,expected_code_sha256=pins.training_code_sha256,
+            expected_commitment_sha256=pins.training_commitment_sha256,expected_policy_sha256=pins.training_policy_sha256,expected_code_sha256=pins.training_code_sha256,
             fitted_at=inputs.fitted_at)
-        if fit.sha256!=pins.training_receipt_sha256:
+        if fit.sha256!=pins.training_receipt_sha256 or fit.commitment_sha256!=pins.training_commitment_sha256:
             return finish(AdaptiveStatus.TRAINING_STOP)
         stages.append(("training",fit.sha256))
         if fit.status is not ChallengerStatus.TRAINING_IMPROVEMENT:
@@ -287,7 +295,9 @@ def run_adaptive_pipeline(inputs,pins,*,expected_pins_sha256,now):
             registry=inputs.model_registry,holdout_ledger=inputs.holdout_ledger,current_rights=inputs.current_rights,
             expected_registry_sha256=pins.model_registry_sha256,expected_holdout_ledger_sha256=pins.holdout_ledger_sha256,
             expected_rights_sha256=pins.rights_sha256,now=checked)
-        if reviewed.status is not LifecycleStatus.RESEARCH_REVIEWED or reviewed.current_manifest_sha256!=manifest.sha256:
+        if (reviewed.status is not LifecycleStatus.RESEARCH_REVIEWED
+                or reviewed.current_manifest_sha256!=manifest.sha256
+                or reviewed.validation_sha256!=validation.sha256):
             return finish(AdaptiveStatus.REVIEW_STOP)
         stages.append(("governance",reviewed.sha256))
     except (TypeError,ValueError):

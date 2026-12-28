@@ -75,13 +75,15 @@ def material():
     inputs=AdaptiveInputs(knowledge,claim,(submission,),dossier.LEARNER,rights,
         dataset,experiment,split,p,fit.fitted_at,v["registry"],v["holdout_ledger"],proof,history,
         plan,(obs,),IncidentState.CLEAR)
-    pins=AdaptivePins.from_inputs(inputs,fit.sha256,training_view_sha256=view.sha256,training_code_sha256=fit.code_sha256)
+    pins=AdaptivePins.from_inputs(inputs,fit.sha256,training_view_sha256=view.sha256,expected_commitment_sha256=view.commitment.sha256,
+        training_code_sha256=fit.code_sha256)
     return inputs,pins,plan.horizon_end
 
 
 def repin(data,pins):
     return AdaptivePins.from_inputs(data,pins.training_receipt_sha256,
-        training_view_sha256=pins.training_view_sha256,training_code_sha256=pins.training_code_sha256)
+        training_view_sha256=pins.training_view_sha256,expected_commitment_sha256=pins.training_commitment_sha256,
+        training_code_sha256=pins.training_code_sha256)
 
 
 class AdaptivePipelineTests(unittest.TestCase):
@@ -125,7 +127,7 @@ class AdaptivePipelineTests(unittest.TestCase):
 
     def test_training_projection_and_failed_candidate_are_stops(self):
         data,pins,now=material()
-        for key in ("training_view_sha256","training_code_sha256","training_receipt_sha256"):
+        for key in ("training_view_sha256","training_commitment_sha256","training_code_sha256","training_receipt_sha256"):
             changed=replace(pins,**{key:"0"*64})
             result=run_adaptive_pipeline(data,changed,expected_pins_sha256=changed.sha256,now=now)
             self.assertEqual(result.status,AdaptiveStatus.TRAINING_STOP)
@@ -134,7 +136,7 @@ class AdaptivePipelineTests(unittest.TestCase):
         view=trainer.prepare(changed.dataset,policy)
         fit=trainer.fit(view,policy,fitted_at=changed.fitted_at)
         pin=AdaptivePins.from_inputs(changed,fit.sha256,training_view_sha256=view.sha256,
-                                    training_code_sha256=fit.code_sha256)
+            expected_commitment_sha256=view.commitment.sha256,training_code_sha256=fit.code_sha256)
         result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
         self.assertEqual(result.status,AdaptiveStatus.TRAINING_STOP)
         self.assertEqual(dict(result.stage_sha256)["training"],fit.sha256)
@@ -187,7 +189,8 @@ class AdaptivePipelineTests(unittest.TestCase):
             run_adaptive_pipeline(None,pins,expected_pins_sha256=pins.sha256,now=now)
         with self.assertRaises(TypeError):
             AdaptivePins.from_inputs(None,pins.training_receipt_sha256,
-                training_view_sha256=pins.training_view_sha256,training_code_sha256=pins.training_code_sha256)
+                training_view_sha256=pins.training_view_sha256,expected_commitment_sha256=pins.training_commitment_sha256,
+        training_code_sha256=pins.training_code_sha256)
         wrong=replace(data,outcome_plan=replace(data.outcome_plan,scope=outcomes.PAPER))
         pin=repin(wrong,pins)
         self.assertEqual(run_adaptive_pipeline(wrong,pin,expected_pins_sha256=pin.sha256,now=now).status,
@@ -197,6 +200,97 @@ class AdaptivePipelineTests(unittest.TestCase):
         pin=repin(duplicate,pins)
         self.assertEqual(run_adaptive_pipeline(duplicate,pin,expected_pins_sha256=pin.sha256,now=now).status,
                          AdaptiveStatus.OUTCOME_STOP)
+
+
+    def test_holdout_substitution_cannot_reissue_the_independent_commitment(self):
+        data,pins,now=material()
+        from decimal import Decimal
+        # A newly frozen corpus with changed holdout values has the same
+        # training rows but a different independently bound projection.
+        changed_dataset=replace(data.dataset,observations=tuple(
+            replace(row,features=(replace(row.features[0],value=Decimal("999999999999")),),
+                    label=replace(row.label,target=not row.label.target))
+            if row.sample_id.startswith("hold-") else row for row in data.dataset.observations))
+        experiment=rv.plan(changed_dataset); split=rv.qualify(changed_dataset,experiment)
+        projected=trainer.prepare(changed_dataset,data.training_policy)
+        changed=replace(data,dataset=changed_dataset,experiment=experiment,split=split)
+        fit=trainer.fit(projected,data.training_policy,fitted_at=data.fitted_at)
+        self.assertNotEqual(projected.commitment.sha256,pins.training_commitment_sha256)
+        # A substituted view and fit receipt can be internally self-consistent;
+        # the original independently retained commitment must still reject them.
+        pin=AdaptivePins.from_inputs(changed,fit.sha256,training_view_sha256=projected.sha256,
+            expected_commitment_sha256=pins.training_commitment_sha256,training_code_sha256=fit.code_sha256)
+        result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+        self.assertEqual(result.status,AdaptiveStatus.TRAINING_STOP)
+        self.assertNotIn("training",dict(result.stage_sha256))
+        replaced=replace(pin,training_commitment_sha256=projected.commitment.sha256)
+        result=run_adaptive_pipeline(changed,replaced,expected_pins_sha256=pins.sha256,now=now)
+        self.assertEqual(result.status,AdaptiveStatus.PIN_STOP)
+
+    def test_historical_review_preimages_survive_new_current_registry_context(self):
+        data,pins,now=material()
+        event=data.history.events[-1]
+        self.assertEqual(event.recorded_registry,data.model_registry)
+        self.assertEqual(event.recorded_ledger,data.holdout_ledger)
+        self.assertEqual(event.recorded_proof,data.validation)
+        self.assertEqual(event.recorded_rights,data.current_rights)
+        from ai_quant.research_model_registry import register_model
+        new=iv.models.material(model_id="later-opaque-model",artifact=b"unrelated opaque synthetic model")
+        new["now"]=now
+        current=register_model(data.model_registry,**new)
+        changed=replace(data,model_registry=current)
+        pin=repin(changed,pins)
+        result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+        self.assertEqual(result.status,AdaptiveStatus.RESEARCH_CHAIN_REPRODUCED)
+        self.assertNotEqual(dict(result.stage_sha256)["independent-validation"],event.validation_sha256)
+        self.assertEqual(data.history.events[-1].recorded_registry.sha256,event.registry_sha256)
+        with self.assertRaises(ValueError):
+            replace(event,recorded_registry=current)
+        with self.assertRaises(ValueError):
+            replace(event,validation_sha256="0"*64)
+
+    def test_source_dossier_provenance_cannot_be_promoted_into_training_data(self):
+        data,pins,now=material()
+        row=data.dataset.observations[0]
+        feature=replace(row.features[0],source_sha256=data.knowledge.entries[0].source.content_sha256)
+        changed=replace(data,dataset=replace(data.dataset,
+            observations=(replace(row,features=(feature,)),*data.dataset.observations[1:])))
+        pin=repin(changed,pins)
+        result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+        self.assertEqual(result.status,AdaptiveStatus.SOURCE_STOP)
+        self.assertNotIn("training",dict(result.stage_sha256))
+
+
+    def test_historical_claim_and_separate_training_rights_are_required(self):
+        data,pins,now=material()
+        # Rights asserted after the original experiment registration may be
+        # valid now, but cannot retrospectively qualify its research claim.
+        source_ids={citation.source_id for claim in data.dossier.claims for citation in claim.citations}
+        later_records=tuple(replace(r,verified_at=now-timedelta(seconds=1))
+            if r.scope.source_id in source_ids else r for r in data.current_rights)
+        missing_training=tuple(replace(r,status=VerificationStatus.REVOKED)
+            if r.purpose.value=="training" else r for r in data.current_rights)
+        for changed in (replace(data,current_rights=later_records),
+                        replace(data,current_rights=missing_training),
+                        replace(data,submissions=data.submissions*2)):
+            pin=repin(changed,pins)
+            result=run_adaptive_pipeline(changed,pin,expected_pins_sha256=pin.sha256,now=now)
+            self.assertEqual(result.status,AdaptiveStatus.SOURCE_STOP)
+            self.assertEqual(result.stage_sha256,())
+
+    def test_exact_replay_rejects_equal_comparing_list_and_untyped_receipt(self):
+        data,pins,now=material()
+        result=run_adaptive_pipeline(data,pins,expected_pins_sha256=pins.sha256,now=now)
+        # Canonical JSON represents tuples/lists as arrays, but the typed
+        # historical receipt must still have its original immutable shape.
+        changed=replace(result,stage_sha256=list(result.stage_sha256))
+        self.assertEqual(changed.sha256,result.sha256)
+        replay=replay_adaptive_pipeline(data,pins,changed,expected_pins_sha256=pins.sha256,
+            expected_receipt_sha256=result.sha256,now=now)
+        self.assertEqual(replay.status,AdaptiveStatus.PIN_STOP)
+        with self.assertRaises(TypeError):
+            replay_adaptive_pipeline(data,pins,None,expected_pins_sha256=pins.sha256,
+                expected_receipt_sha256=result.sha256,now=now)
 
 
 
