@@ -448,5 +448,24 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
             )
 
 
+    def test_work_evidence_and_public_pins_reject_malformed_identity(self):
+        evidence = make_evidence()
+        for changes in ({"scope": "fixture-research"}, {"status": "verified"},
+                        {"provenance": object()}):
+            with self.subTest(changes=changes), self.assertRaises(TypeError):
+                replace(evidence, **changes)
+        pin = learning_receipt_pin(evidence)
+        for changes in ({"worksheet_id": "public-worksheet"},
+                        {"work_observed_at": None},
+                        {"work_observed_at": evidence.submitted_at + timedelta(seconds=1)}):
+            with self.subTest(changes=changes), self.assertRaises((TypeError, ValueError)):
+                replace(pin, **changes)
+        experiment = make_evidence(kind=EvidenceKind.EXPERIMENT)
+        with self.assertRaises(ValueError):
+            replace(learning_receipt_pin(experiment), learner_id="fixture-learner")
+        with self.assertRaises(ValueError):
+            project((evidence,), learner_id="public-learner")
+
+
 if __name__ == "__main__":
     unittest.main()
