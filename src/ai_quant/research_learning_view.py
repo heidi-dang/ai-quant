@@ -3,7 +3,9 @@
 The projection reports submitted receipts, not reading or inferred competence.
 It has no persistence, provider, network, model-training, promotion or action
 capability. Digests bind caller-supplied content; they are not signatures or
-independent authentication.
+independent authentication. Expected curriculum digests and receipt pins must
+come from a separately maintained fixture expectation; they are assertions,
+not authenticated authority or evidence about real users.
 """
 
 from dataclasses import dataclass
@@ -171,6 +173,87 @@ class LearningEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class LearningReceiptPin:
+    """Expected identity and content commitment for one synthetic receipt.
+
+    A pin is a fixture assertion. Its digest is not a signature and does not
+    authenticate who created or approved the expected roster.
+    """
+
+    receipt_id: str
+    kind: EvidenceKind
+    evidence_id: str
+    subject_id: str | None
+    scope: Scope
+    status: EvidenceStatus
+    submitted_at: datetime
+    provenance_sha256: str
+    receipt_sha256: str
+
+    def __post_init__(self) -> None:
+        _identifier(self.receipt_id, "pinned receipt")
+        _identifier(self.evidence_id, "pinned evidence")
+        if type(self.kind) is not EvidenceKind:
+            raise TypeError("Explicit pinned evidence kind required")
+        if self.kind is EvidenceKind.EXERCISE:
+            _identifier(self.subject_id, "pinned exercise subject")
+        elif self.subject_id is not None:
+            raise ValueError("Only pinned exercise evidence may name a subject")
+        if type(self.scope) is not Scope:
+            raise TypeError("Explicit pinned evidence scope required")
+        if type(self.status) is not EvidenceStatus:
+            raise TypeError("Explicit pinned evidence status required")
+        _digest(self.provenance_sha256, "pinned provenance")
+        _digest(self.receipt_sha256, "pinned receipt")
+        object.__setattr__(self, "submitted_at", utc_time(self.submitted_at))
+
+
+def learning_receipt_pin(evidence: LearningEvidence) -> LearningReceiptPin:
+    """Build a pin for an independently reviewed synthetic fixture manifest.
+
+    This convenience function does not make the resulting pin independent or
+    authenticated; callers must retain expected pins separately from receipts.
+    """
+    if type(evidence) is not LearningEvidence:
+        raise TypeError("Validated immutable learning receipt required")
+    return LearningReceiptPin(
+        evidence.receipt_id,
+        evidence.kind,
+        evidence.evidence_id,
+        evidence.subject_id,
+        evidence.scope,
+        evidence.status,
+        evidence.submitted_at,
+        evidence.provenance.provenance_sha256,
+        evidence.receipt_sha256,
+    )
+
+
+def learning_receipt_roster_sha256(
+    pins: tuple[LearningReceiptPin, ...],
+) -> str:
+    """Hash a bounded, ordered fixture pin roster; this is not authentication."""
+    if type(pins) is not tuple or len(pins) > _MAX_RECEIPTS:
+        raise ValueError("A bounded immutable expected receipt-pin tuple is required")
+    if any(type(pin) is not LearningReceiptPin for pin in pins):
+        raise TypeError("Validated immutable expected receipt pins required")
+    return canonical_hash({
+        "kind": "synthetic-learning-receipt-roster-v1",
+        "receipts": [{
+            "receipt_id": pin.receipt_id,
+            "evidence_kind": pin.kind.value,
+            "evidence_id": pin.evidence_id,
+            "subject_id": pin.subject_id,
+            "scope": _scope_wire(pin.scope),
+            "status": pin.status.value,
+            "submitted_at": pin.submitted_at,
+            "provenance_sha256": pin.provenance_sha256,
+            "receipt_sha256": pin.receipt_sha256,
+        } for pin in pins],
+    })
+
+
+@dataclass(frozen=True, slots=True)
 class LearningSubjectProgress:
     subject_id: str
     required_exercise_count: int
@@ -265,7 +348,10 @@ def project_learning_dashboard(
     *,
     scope: Scope,
     curriculum: tuple[LearningSubject, ...],
+    expected_curriculum_sha256: str,
     receipts: tuple[LearningEvidence, ...],
+    expected_receipt_pins: tuple[LearningReceiptPin, ...],
+    expected_receipt_roster_sha256: str,
     now: datetime,
     max_age: timedelta,
 ) -> LearningDashboardProjection:
@@ -273,8 +359,10 @@ def project_learning_dashboard(
 
     Stale records remain in the returned evidence and contribute to the stale
     count; their original verified/failed/unqualified status is retained too.
-    Future, malformed, cross-scope, digest-mismatched, and duplicate evidence
-    is rejected rather than silently omitted.
+    The expected curriculum digest and ordered receipt pins bind the complete
+    fixture input. Future, malformed, cross-scope, digest-mismatched, omitted,
+    reordered, and duplicate evidence is rejected rather than silently omitted.
+    These expected values are fixture assertions, not authentication.
     """
     if not _synthetic_scope(scope):
         raise ValueError("Explicit historical synthetic dashboard scope required")
@@ -285,6 +373,7 @@ def project_learning_dashboard(
             or max_age > timedelta(seconds=_MAX_STALENESS_SECONDS)
             or max_age % timedelta(seconds=1) != timedelta(0)):
         raise ValueError("Maximum evidence age must be a whole bounded second count")
+    _digest(expected_curriculum_sha256, "expected curriculum")
     if type(curriculum) is not tuple or not 1 <= len(curriculum) <= _MAX_SUBJECTS:
         raise ValueError("A bounded finite immutable curriculum tuple is required")
     if any(type(subject) is not LearningSubject for subject in curriculum):
@@ -295,12 +384,36 @@ def project_learning_dashboard(
     required_total = sum(len(subject.exercise_ids) for subject in curriculum)
     if required_total > _MAX_EXERCISES:
         raise ValueError("Curriculum exercise count exceeds the supported bound")
+    curriculum_sha256 = canonical_hash({
+        "kind": "synthetic-learning-curriculum-v1",
+        "scope": _scope_wire(scope),
+        "subjects": [{
+            "subject_id": subject.subject_id,
+            "exercise_ids": subject.exercise_ids,
+        } for subject in curriculum],
+    })
+    if not hmac.compare_digest(curriculum_sha256, expected_curriculum_sha256):
+        raise ValueError("Curriculum does not match the independently expected roster")
 
     if type(receipts) is not tuple or len(receipts) > _MAX_RECEIPTS:
         raise ValueError("A bounded immutable evidence tuple is required")
+    _digest(expected_receipt_roster_sha256, "expected receipt roster")
+    if (type(expected_receipt_pins) is not tuple
+            or len(expected_receipt_pins) > _MAX_RECEIPTS):
+        raise ValueError("A bounded immutable expected receipt-pin tuple is required")
+    if any(type(pin) is not LearningReceiptPin for pin in expected_receipt_pins):
+        raise TypeError("Validated immutable expected receipt pins required")
+    if not hmac.compare_digest(
+            learning_receipt_roster_sha256(expected_receipt_pins),
+            expected_receipt_roster_sha256):
+        raise ValueError("Expected receipt pins do not match their roster digest")
+    if any(pin.scope != scope for pin in expected_receipt_pins):
+        raise ValueError("Expected receipt pin scope mismatch")
+
     seen_receipts: set[str] = set()
     seen_evidence: set[tuple[EvidenceKind, str | None, str]] = set()
     checked_views: list[LearningReceiptView] = []
+    actual_pins: list[LearningReceiptPin] = []
     successful_exercises: set[tuple[str, str]] = set()
     failed_count = unqualified_count = stale_count = 0
     cutoff = checked_at - max_age
@@ -326,6 +439,7 @@ def project_learning_dashboard(
             raise ValueError("Duplicate learning evidence identity")
         seen_receipts.add(evidence.receipt_id)
         seen_evidence.add(evidence_key)
+        actual_pins.append(learning_receipt_pin(evidence))
 
         if evidence.kind is EvidenceKind.EXERCISE:
             subject = subject_map.get(evidence.subject_id)
@@ -354,6 +468,11 @@ def project_learning_dashboard(
             evidence.receipt_sha256,
         ))
 
+    if tuple(actual_pins) != expected_receipt_pins:
+        raise ValueError(
+            "Submitted receipts do not match the complete ordered expected roster"
+        )
+
     progress = tuple(
         LearningSubjectProgress(
             subject.subject_id,
@@ -373,13 +492,7 @@ def project_learning_dashboard(
     return LearningDashboardProjection(
         scope=scope,
         generated_at=checked_at,
-        curriculum_sha256=canonical_hash({
-            "kind": "synthetic-learning-curriculum-v1",
-            "subjects": [{
-                "subject_id": subject.subject_id,
-                "exercise_ids": subject.exercise_ids,
-            } for subject in curriculum],
-        }),
+        curriculum_sha256=curriculum_sha256,
         subject_count=len(curriculum),
         required_exercise_count=required_total,
         verified_exercise_receipt_count=len(successful_exercises),

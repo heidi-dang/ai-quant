@@ -11,8 +11,11 @@ from ai_quant.research_learning_view import (
     EvidenceProvenance,
     EvidenceStatus,
     LearningEvidence,
+    LearningReceiptPin,
     LearningSubject,
     ProvenanceOrigin,
+    learning_receipt_pin,
+    learning_receipt_roster_sha256,
     project_learning_dashboard,
 )
 
@@ -73,11 +76,29 @@ def curriculum():
     )
 
 
+def curriculum_digest(subjects, *, scope=SCOPE):
+    return canonical_hash({
+        "kind": "synthetic-learning-curriculum-v1",
+        "scope": {"sleeve": scope.sleeve, "environment": scope.environment.value},
+        "subjects": [{
+            "subject_id": subject.subject_id,
+            "exercise_ids": subject.exercise_ids,
+        } for subject in subjects],
+    })
+
+
 def project(receipts=(), *, now=NOW, subjects=None, **changes):
+    submitted = tuple(receipts)
+    declared_subjects = curriculum() if subjects is None else subjects
     values = dict(
         scope=SCOPE,
-        curriculum=curriculum() if subjects is None else subjects,
-        receipts=tuple(receipts),
+        curriculum=declared_subjects,
+        expected_curriculum_sha256=curriculum_digest(declared_subjects),
+        receipts=submitted,
+        expected_receipt_pins=tuple(learning_receipt_pin(item) for item in submitted),
+        expected_receipt_roster_sha256=learning_receipt_roster_sha256(
+            tuple(learning_receipt_pin(item) for item in submitted)
+        ),
         now=now,
         max_age=timedelta(days=1),
     )
@@ -169,6 +190,77 @@ class ResearchLearningViewTests(unittest.TestCase):
             project(subjects=(LearningSubject("subject-1", ("exercise-1",)),) * 2)
         with self.assertRaises((TypeError, ValueError)):
             project(subjects=[LearningSubject("subject-1", ("exercise-1",))])
+
+    def test_independent_curriculum_commitment_rejects_shrink_and_scope_change(self):
+        original = curriculum()
+        original_digest = curriculum_digest(original)
+        smaller = (LearningSubject("subject-1", ("exercise-1",)),)
+
+        with self.assertRaisesRegex(ValueError, "[Cc]urriculum"):
+            project(subjects=smaller, expected_curriculum_sha256=original_digest)
+        with self.assertRaisesRegex(ValueError, "[Cc]urriculum"):
+            project(
+                scope=Scope("fixture-other", Environment.HISTORICAL),
+                expected_curriculum_sha256=original_digest,
+            )
+
+    def test_full_expected_receipt_roster_rejects_omitted_and_rehashed_failure(self):
+        passed = receipt(receipt_id="r-passed")
+        failed = receipt(
+            receipt_id="r-failed",
+            evidence_id="exercise-2",
+            status=EvidenceStatus.FAILED,
+        )
+        original_receipts = (passed, failed)
+        original_pins = tuple(learning_receipt_pin(item) for item in original_receipts)
+        original_roster_digest = learning_receipt_roster_sha256(original_pins)
+        expected = {
+            "expected_receipt_pins": original_pins,
+            "expected_receipt_roster_sha256": original_roster_digest,
+        }
+
+        with self.assertRaisesRegex(ValueError, "complete ordered expected roster"):
+            project((passed,), **expected)
+
+        # A caller can produce a new valid self-hash after changing FAILED to
+        # VERIFIED. The independently retained original pin must still reject it.
+        rehashed_as_verified = receipt(
+            receipt_id="r-failed",
+            evidence_id="exercise-2",
+            status=EvidenceStatus.VERIFIED,
+        )
+        with self.assertRaisesRegex(ValueError, "complete ordered expected roster"):
+            project((passed, rehashed_as_verified), **expected)
+
+    def test_receipt_roster_is_ordered_and_pins_are_strictly_typed(self):
+        first = receipt(receipt_id="r-1")
+        second = receipt(
+            receipt_id="r-2",
+            evidence_id="exercise-2",
+            status=EvidenceStatus.FAILED,
+        )
+        pins = tuple(learning_receipt_pin(item) for item in (first, second))
+        pin_digest = learning_receipt_roster_sha256(pins)
+        with self.assertRaisesRegex(ValueError, "complete ordered expected roster"):
+            project(
+                (second, first),
+                expected_receipt_pins=pins,
+                expected_receipt_roster_sha256=pin_digest,
+            )
+        with self.assertRaises(TypeError):
+            LearningReceiptPin(
+                "r-bad", "exercise", "evidence-1", "subject-1", SCOPE,
+                EvidenceStatus.VERIFIED, NOW, DIGEST, DIGEST,
+            )
+        with self.assertRaises((TypeError, ValueError)):
+            project(
+                (first,),
+                expected_receipt_pins=[learning_receipt_pin(first)],
+            )
+        with self.assertRaises(ValueError):
+            project((first,), expected_receipt_roster_sha256="not-a-sha256")
+        with self.assertRaises(ValueError):
+            project((first,), expected_curriculum_sha256="not-a-sha256")
 
     def test_projection_is_deterministic_bounded_and_immutable(self):
         evidence = receipt()
