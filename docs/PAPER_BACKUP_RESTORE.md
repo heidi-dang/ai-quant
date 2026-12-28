@@ -73,3 +73,8 @@ Three dedicated regression tests cover malformed/tampered/truncated bytes, a lea
 - New admissions must remain disabled in an actual recovery until independently verified reconciliation. This result is one narrow step towards WP60/G17 (also relevant to G38); full production recovery, release qualification and live authorization remain pending.
 
 `LIVE_TRADING_ENABLED=false`, `RELEASE_QUALIFIED=false`.
+
+
+## Integrated sprint 07 result
+
+The final fixture upgraded its explicit migration tuple through 0011 and seeded both a real durable risk reconciliation snapshot and a synthetic unresolved recovery journal. All eighteen relation counts/hashes and balances matched a separately restored database. The 203,100-byte backup had SHA-256 `eb6f9b8fb1fab724e4909e70480ba0e2dd7e72ad817c8c17e137810ac513fceb`. Tampered and truncated copies were rejected; after exact reconciliation a new entry on the unknown sleeve was denied and a separate restored grant could be admitted once. Dump 0.102 seconds, reconciliation gate 1.616 seconds, resumed admission RTO 1.681 seconds, no committed effects lost at the quiescent cutoff. See [measured G17 receipt](evidence/G17-PAPER-20261228.json). Production encrypted backups, OS identities, live-write recovery and full release remain outside this scope.

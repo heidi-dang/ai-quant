@@ -363,5 +363,26 @@ class RoadmapEvidenceTests(unittest.TestCase):
         self.assertIn("server stopped",(root/"stop.log").read_text())
 
 
+    def test_current_concurrency_and_recovery_receipts(self):
+        rerun = validate_receipt((DOCS/"evidence/G11-PAPER-S07-20261228.json").read_bytes(), migration_bytes(11))
+        prior = validate_receipt(RECEIPT.read_bytes(), migration_bytes())
+        self.assertEqual(rerun["case_evidence_sha256"], prior["case_evidence_sha256"])
+        recovery = json.loads((DOCS/"evidence/G17-PAPER-20261228.json").read_text())
+        self.assertEqual(recovery["gate"], "G17")
+        self.assertIn("synthetic local paper", recovery["scope"])
+        self.assertEqual(recovery["result"], "pass")
+        self.assertEqual(recovery["rpo_lost_committed_transactions"], 0)
+        self.assertEqual(len(recovery["snapshots"]), 18)
+        self.assertEqual(recovery["candidate"], rerun["candidate"])
+        self.assertEqual(recovery["migration_sha256"], rerun["migration_sha256"])
+        for key in ("source_and_restore_stopped","tampered_and_truncated_refused",
+                    "reconciled_before_entry","unknown_sleeve_remained_fenced",
+                    "idempotent_resumed_admission"):
+            self.assertIs(recovery[key], True)
+        self.assertEqual(recovery["unknown_retained_commitment_aud"],"41")
+        self.assertGreater(recovery["rto_seconds"], recovery["gate_ready_seconds"])
+        self.assertGreater(recovery["gate_ready_seconds"], 0)
+
+
 if __name__=="__main__":
     unittest.main()

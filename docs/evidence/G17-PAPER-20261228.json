@@ -1,0 +1,110 @@
+{
+  "archive": {
+    "bytes": 203100,
+    "sha256": "eb6f9b8fb1fab724e4909e70480ba0e2dd7e72ad817c8c17e137810ac513fceb"
+  },
+  "balances": "backup-reserved|959|41|0|1\nbackup-settled|961.5|0|38.5|1\nbackup-unconsumed|1000|0|0|0",
+  "candidate": "acaf301f995e123b553a4fedd05e555bfe897c99",
+  "dump_seconds": 0.10158750099799363,
+  "gate": "G17",
+  "gate_ready_seconds": 1.6156840459989326,
+  "idempotent_resumed_admission": true,
+  "migration_sha256": {
+    "0001_paper_ledger.sql": "e587db0ce35a7e751adbf18c492fb40a9349e9c19ce8087a209ba0808c7d1257",
+    "0002_paper_settlement.sql": "86e5ad3daafbc01a3c0f601dca8b76265f0cae3593f4958b4aa92c03b8d1d3f1",
+    "0003_paper_events.sql": "2756e5ab12bd59fd2362d3e7ebf2778498512999f72b18ea8bf589869174415e",
+    "0004_paper_authority.sql": "452ec09ea216ef04356d64c364cb113b4f41f32b4e730e96dd2971daf9341bee",
+    "0005_paper_event_replay_bound.sql": "9a1d0e4fdbe23f5defc470b2c0a6996c7bf4ce56714aea16c5d9af3fba4c3788",
+    "0006_paper_position_acquisition.sql": "0019eb79448d083c9f9301e1758e7f49731eaf6d6e4c25614f764d72a8fd31e4",
+    "0007_paper_bound_admission.sql": "b82e7b66db1305600a5de3e1d1873859bd1f973f7a3b8510c3510f88c5f02230",
+    "0008_paper_locked_risk.sql": "76e9ccb65bc3831c279445708f37473931b0179c326061898a735ed85bb1aaff",
+    "0009_paper_fill_identity.sql": "5671535950abc65d02d7f1b1d0a387079915eee3ef3918f671e1a81d35043447",
+    "0010_paper_risk_snapshot.sql": "229da1fa29c06022e74fc546a48b4e9cf71440e93164ae807ed415da6cbd7c03",
+    "0011_paper_recovery_journal.sql": "02fcd4a65f431f58056d4349eb8b633df03fb6458dbd6daa9c98605d9520a560"
+  },
+  "postgres": "16.16",
+  "reconciled_before_entry": true,
+  "result": "pass",
+  "rpo_lost_committed_transactions": 0,
+  "rto_seconds": 1.6811001589994703,
+  "scope": "synthetic local paper quiescent backup and unresolved recovery fixture only",
+  "snapshots": {
+    "authority_state": {
+      "count": 3,
+      "sha256": "53ebb8b66f424a2e88b1ebff7304d6c094eba4ea8db2947504238bcfbe1b29f7"
+    },
+    "authorization_consumptions": {
+      "count": 2,
+      "sha256": "9469061a7745ed330776166bb2c70e453216356ce194e3acbff608efd9a72f8c"
+    },
+    "authorization_receipts": {
+      "count": 2,
+      "sha256": "e95c681d40e84d1445387bbae636975d00819f4ac42fcf583e3e1fa7719749cc"
+    },
+    "authorizations": {
+      "count": 4,
+      "sha256": "b42d62fddd66d5e174c1b448703d50fe2a96d7e2bc7071f51505c8f016a9a737"
+    },
+    "balances": {
+      "count": 3,
+      "sha256": "addf3b20c6ef6d3e77d4f96ca5acd73651d039ddaebcab2bc19fd5be92767ae9"
+    },
+    "bound_risk_receipts": {
+      "count": 2,
+      "sha256": "831cce7eb5ce98eb23a953f9db6992a5404cd5c485eed6da3c6f91f29fd8cc9b"
+    },
+    "event_inbox": {
+      "count": 2,
+      "sha256": "57ca7fbf6c30320cddf04e5a943e5d6f6aa5a67e686b5c60e9487726f39bab0d"
+    },
+    "mandate_revocations": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "mandates": {
+      "count": 3,
+      "sha256": "8651a1441ee0646628e373ffece780d08be95cfd873a992ff8f639e983cd4e4d"
+    },
+    "position_acquisitions": {
+      "count": 1,
+      "sha256": "e2968067d939aeda669789c269e10cc8a647d7c48725f81084e8a7099640b6c6"
+    },
+    "position_balances": {
+      "count": 1,
+      "sha256": "253bd1c5f990306798f7facfa47c90cf217bf01f511c2b6888262546abe91e58"
+    },
+    "position_fill_identities": {
+      "count": 1,
+      "sha256": "f37f3e917e4c0f3995a3dad2c2b050ee6fe0e9ea9a8ed31af1b8d2b477ac3f71"
+    },
+    "recovery_journal": {
+      "count": 1,
+      "sha256": "b212b3e23489b726bde3af32b171514f91203e3a007d3ab6af58376314edc703"
+    },
+    "reservations": {
+      "count": 2,
+      "sha256": "aaa35fb7f7f1cdb1ca83524e55cce5b0490db176bf6739d339f09b41259dcd8a"
+    },
+    "risk_snapshots": {
+      "count": 1,
+      "sha256": "0f7804047298d56a4f6c8326da7ea0fb4dc5264cf54d6ecc8bef38f29e0cd7a1"
+    },
+    "settlement_journal": {
+      "count": 3,
+      "sha256": "492436fbe823ecc585f1f37c826af11eaca3d96297ac3ced5bea007350db92b4"
+    },
+    "settlements": {
+      "count": 1,
+      "sha256": "d682613e55722b446114dc1d6531ed8bbda9a7947d38a20f264b2efb9550b765"
+    },
+    "sleeves": {
+      "count": 3,
+      "sha256": "ab3d743b2f7cef0907a2e1b043a8ee484c1163fb984e24399543fea5be943641"
+    }
+  },
+  "source_and_restore_stopped": true,
+  "source_cutoff": "2026-12-28 11:16:31.422154+00",
+  "tampered_and_truncated_refused": true,
+  "unknown_retained_commitment_aud": "41",
+  "unknown_sleeve_remained_fenced": true
+}
