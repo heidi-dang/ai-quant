@@ -94,6 +94,7 @@ _ENTRY_PAUSE_REASONS = frozenset({
     ProtectionReason.UNKNOWN_STOP_STATE,
     ProtectionReason.STOP_NOT_ACTIVE,
     ProtectionReason.STOP_EVIDENCE_INCONSISTENT,
+    ProtectionReason.PLANNED_LOSS_MISMATCH,
     ProtectionReason.DISCONNECT_CANCEL_RISK,
     ProtectionReason.STOP_WIDENING,
     ProtectionReason.PLANNED_LOSS_EXPANSION,
@@ -349,6 +350,8 @@ class ProtectionDecision:
     """
 
     request_id: str
+    request_sha256: str
+    request_observed_at: datetime
     scope: Scope
     venue: str
     symbol: str
@@ -471,8 +474,8 @@ class ProtectionReport:
     @property
     def sha256(self) -> str:
         return canonical_hash({
-            "schema_version": 1,
-            "kind": "hypothetical_protective_coverage_report_v1",
+            "schema_version": 2,
+            "kind": "hypothetical_protective_coverage_report_v2",
             "scope": _scope_wire(self.scope),
             "venue": self.venue,
             "symbol": self.symbol,
@@ -537,7 +540,8 @@ def _request_reasons(position: ConfirmedSpotPosition, stop: ProtectiveStopEviden
             or request.position_sha256 != position.sha256
             or request.stop_sha256 != stop.sha256):
         reasons.add(ProtectionReason.REQUEST_MISMATCH)
-    if (request.observed_at > now
+    if (request.observed_at < max(position.confirmed_at, stop.observed_at)
+            or request.observed_at > now
             or now - request.observed_at > _MAX_AGE):
         reasons.add(ProtectionReason.STALE_EVIDENCE)
     return reasons
@@ -607,7 +611,8 @@ def derive_protection(
 
     The result is cumulative and never exceeds the confirmed spot quantity.
     Concurrent requests are capped against the remaining hypothetically
-    reducible quantity, so a second request cannot reverse the position.
+    reducible quantity and remaining protective coverage, so a second request
+    cannot reuse coverage or reverse the position.
     Invalidation and partial-fill triggers both use confirmed holdings and
     remaining protective quantity. Unknown semantics/state, stale or
     mismatched evidence, inactive stops and stop widening/planned-loss
@@ -632,66 +637,70 @@ def derive_protection(
         raise TypeError("Typed protective reduction requests required")
 
     checked = utc_time(now)
-    global_reasons, original_loss, proposed_loss = _header(
-        position, stop, now=checked,
-        expected_position_digest=expected_position_digest,
-        expected_stop_digest=expected_stop_digest,
-    )
-    below_threshold = bool(
-        mandate is not None and entry_win_probability is not None
-        and entry_win_probability < mandate.min_win_probability
-    )
-    cumulative = _ZERO
-    seen: dict[str, ProtectiveReductionRequest] = {}
-    decisions: list[ProtectionDecision] = []
+    # All quantity, stop consistency and cumulative arithmetic use the same
+    # exact fixed context as planned loss, regardless of the caller context.
+    with localcontext(_CONTEXT):
+        global_reasons, original_loss, proposed_loss = _header(
+            position, stop, now=checked,
+            expected_position_digest=expected_position_digest,
+            expected_stop_digest=expected_stop_digest,
+        )
+        below_threshold = bool(
+            mandate is not None and entry_win_probability is not None
+            and entry_win_probability < mandate.min_win_probability
+        )
+        cumulative = _ZERO
+        seen: dict[str, ProtectiveReductionRequest] = {}
+        decisions: list[ProtectionDecision] = []
 
-    for request in items:
-        request_reasons = _request_reasons(position, stop, request, checked)
-        previous = seen.get(request.request_id)
-        if previous is not None:
-            if previous == request:
-                # Idempotent replay of the identical hypothetical request.
-                continue
-            request_reasons.add(ProtectionReason.REQUEST_ID_CONFLICT)
-        else:
-            seen[request.request_id] = request
+        for request in items:
+            request_reasons = _request_reasons(position, stop, request, checked)
+            previous = seen.get(request.request_id)
+            if previous is not None:
+                if previous == request:
+                    # Idempotent replay of the identical hypothetical request.
+                    continue
+                request_reasons.add(ProtectionReason.REQUEST_ID_CONFLICT)
+            else:
+                seen[request.request_id] = request
 
-        reasons = global_reasons | request_reasons
-        prior = cumulative
-        available = position.quantity - prior
-        if reasons:
-            qualified = _ZERO
-            hypothetical = _ZERO
-            remaining = available
-            uncovered = available
-            excess = _ZERO
-        else:
-            qualified = min(stop.protected_quantity, available)
-            hypothetical = min(request.requested_quantity, qualified)
-            excess = max(_ZERO, request.requested_quantity - available)
-            remaining = available - hypothetical
-            uncovered = available - qualified
-            cumulative += hypothetical
-        decisions.append(ProtectionDecision(
-            request.request_id, position.scope, position.venue, position.symbol,
-            position.sha256, stop.sha256, request.trigger, position.quantity,
-            prior, available, qualified, request.requested_quantity, hypothetical, remaining,
-            uncovered, excess, original_loss, proposed_loss, below_threshold, False,
-            _ordered_reasons(reasons),
-        ))
+            reasons = global_reasons | request_reasons
+            prior = cumulative
+            available = position.quantity - prior
+            if reasons:
+                qualified = _ZERO
+                hypothetical = _ZERO
+                remaining = available
+                uncovered = available
+                excess = _ZERO
+            else:
+                qualified = min(max(_ZERO, stop.protected_quantity - prior), available)
+                hypothetical = min(request.requested_quantity, qualified)
+                excess = max(_ZERO, request.requested_quantity - available)
+                remaining = available - hypothetical
+                uncovered = available - qualified
+                cumulative += hypothetical
+            decisions.append(ProtectionDecision(
+                request.request_id, request.sha256, request.observed_at,
+                position.scope, position.venue, position.symbol,
+                position.sha256, stop.sha256, request.trigger, position.quantity,
+                prior, available, qualified, request.requested_quantity, hypothetical, remaining,
+                uncovered, excess, original_loss, proposed_loss, below_threshold, False,
+                _ordered_reasons(reasons),
+            ))
 
-    total = sum((decision.hypothetical_reduce_quantity for decision in decisions), _ZERO)
-    remaining_position = position.quantity - total
-    qualified_coverage = (_ZERO if global_reasons
-                          else min(stop.protected_quantity, position.quantity))
-    all_reasons: set[ProtectionReason] = set(global_reasons)
-    for decision in decisions:
-        all_reasons.update(decision.reasons)
-    return ProtectionReport(
-        position.scope, position.venue, position.symbol, position.sha256, stop.sha256,
-        position.quantity, qualified_coverage, tuple(decisions), total,
-        remaining_position, checked, _ordered_reasons(all_reasons),
-    )
+        total = sum((decision.hypothetical_reduce_quantity for decision in decisions), _ZERO)
+        remaining_position = position.quantity - total
+        qualified_coverage = (_ZERO if global_reasons
+                              else min(stop.protected_quantity, position.quantity))
+        all_reasons: set[ProtectionReason] = set(global_reasons)
+        for decision in decisions:
+            all_reasons.update(decision.reasons)
+        return ProtectionReport(
+            position.scope, position.venue, position.symbol, position.sha256, stop.sha256,
+            position.quantity, qualified_coverage, tuple(decisions), total,
+            remaining_position, checked, _ordered_reasons(all_reasons),
+        )
 
 
 def assess_protection(

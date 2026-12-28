@@ -47,6 +47,7 @@ _CONTEXT = Context(
 _HARD_AGGREGATE_PCT = Decimal("3")
 _HARD_CORRELATED_PCT = Decimal("2")
 _HARD_DRAWDOWN_PCT = Decimal("10")
+_JOINT_GAP_BUCKET = "unqualified-gap-joint"
 
 
 class StressVerificationError(ValueError):
@@ -397,11 +398,14 @@ class MarketStressProjection:
     checked_at: datetime
     snapshot_digest: str
     scenario_digest: str
+    policy_digest: str
     baseline_equity_aud: Decimal
     stressed_equity_aud: Decimal
     total_stress_loss_aud: Decimal
     original_cost_basis_aud: Decimal
     original_planned_risk_aud: Decimal
+    held_planned_risk_aud: Decimal
+    pending_planned_risk_aud: Decimal
     drawdown_pct: Decimal
     bucket_losses: tuple[BucketStressLoss, ...]
     positions: tuple[StressedPosition, ...]
@@ -477,6 +481,7 @@ def _require_row_fresh(row: StressAssignment | BucketShock | SymbolGap, *,
                        scenario: MarketStressScenario | GapStressScenario,
                        checked: datetime) -> None:
     if (row.scope != scenario.scope or row.revision != scenario.revision
+            or row.observed_at > scenario.observed_at
             or not _fresh(row.observed_at, checked)):
         raise StressVerificationError("Scenario row scope or freshness is invalid")
     if not row.verified:
@@ -488,8 +493,8 @@ def _ordered_reasons(reasons: set[StressReason]) -> tuple[StressReason, ...]:
 
 
 def _projection_reasons(*, total_loss: Fraction, per_bucket: dict[str, Fraction],
-                        equity: Fraction, original_planned_risk: Fraction,
-                        policy: StressPolicy) -> tuple[set[StressReason], Fraction]:
+                        equity: Fraction, held_planned_risk: Fraction,
+                        position_planned_breach: bool, policy: StressPolicy) -> tuple[set[StressReason], Fraction]:
     reasons: set[StressReason] = set()
     aggregate_limit = equity * Fraction(policy.max_aggregate_loss_pct) / 100
     correlated_limit = equity * Fraction(policy.max_correlated_loss_pct) / 100
@@ -503,22 +508,22 @@ def _projection_reasons(*, total_loss: Fraction, per_bucket: dict[str, Fraction]
         drawdown = Fraction(0) if total_loss == 0 else Fraction(100)
     if drawdown >= Fraction(policy.max_drawdown_pct):
         reasons.add(StressReason.DRAWDOWN_BREAKER)
-    if total_loss > original_planned_risk:
+    if position_planned_breach or total_loss > held_planned_risk:
         reasons.add(StressReason.PLANNED_RISK_EXCEEDED)
     return reasons, drawdown
 
 
 def _projection_digest(*, scope: Scope, revision: int, scenario_id: str,
                        scenario_kind: StressKind, checked_at: datetime,
-                       snapshot_digest: str, scenario_digest: str,
+                       snapshot_digest: str, scenario_digest: str, policy_digest: str,
                        baseline_equity: Decimal, stressed_equity: Decimal,
-                       total_loss: Decimal, original_cost: Decimal,
-                       original_risk: Decimal, drawdown: Decimal,
+                       total_loss: Decimal, original_cost: Decimal, original_risk: Decimal,
+                       held_risk: Decimal, pending_risk: Decimal, drawdown: Decimal,
                        bucket_losses: tuple[BucketStressLoss, ...],
                        positions: tuple[StressedPosition, ...],
                        reasons: tuple[StressReason, ...]) -> str:
     return canonical_hash({
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "paper_stress_projection",
         "scope": {"sleeve": scope.sleeve, "environment": scope.environment.value},
         "revision": revision,
@@ -527,12 +532,17 @@ def _projection_digest(*, scope: Scope, revision: int, scenario_id: str,
         "checked_at": checked_at,
         "snapshot_digest": snapshot_digest,
         "scenario_digest": scenario_digest,
-        "baseline_equity_aud": baseline_equity,
-        "stressed_equity_aud": stressed_equity,
-        "total_stress_loss_aud": total_loss,
-        "original_cost_basis_aud": original_cost,
-        "original_planned_risk_aud": original_risk,
-        "drawdown_pct": drawdown,
+        "policy_digest": policy_digest,
+        # Derived ledger products retain exact 16-place values rather than
+        # passing through the eight-place input-domain Decimal validator.
+        "baseline_equity_aud": format(baseline_equity, "f"),
+        "stressed_equity_aud": format(stressed_equity, "f"),
+        "total_stress_loss_aud": format(total_loss, "f"),
+        "original_cost_basis_aud": format(original_cost, "f"),
+        "original_planned_risk_aud": format(original_risk, "f"),
+        "held_planned_risk_aud": format(held_risk, "f"),
+        "pending_planned_risk_aud": format(pending_risk, "f"),
+        "drawdown_pct": format(drawdown, "f"),
         "bucket_losses": _plain(bucket_losses),
         "positions": _plain(positions),
         "reasons": [reason.value for reason in reasons],
@@ -551,10 +561,18 @@ def _finish_projection(*, state, revision: int, scenario_id: str,
     8-place boundary; all policy comparisons use the exact rational values.
     """
     equity = Fraction(state.equity_aud)
-    original_risk = Fraction(state.open_planned_risk_aud)
+    held_risk = _decimal_sum(tuple(row[0].planned_loss_aud for row in rows))
+    with localcontext(_CONTEXT):
+        pending_risk = state.open_planned_risk_aud - held_risk
+    if pending_risk < _ZERO:
+        raise StressVerificationError("Held planned risk exceeds the reconciled original total")
+    # An unrelated held or unfilled order's planned budget cannot offset a
+    # particular held position's adverse projected loss.
+    position_breach = any(row[6] > Fraction(row[0].planned_loss_aud) for row in rows)
     reasons, drawdown = _projection_reasons(
         total_loss=total_loss, per_bucket=per_bucket, equity=equity,
-        original_planned_risk=original_risk, policy=policy)
+        held_planned_risk=Fraction(held_risk), position_planned_breach=position_breach,
+        policy=policy)
     positions = []
     for (position, bucket_id, decline_pct, stop, fill, stressed, loss) in rows:
         original_cost = _decimal_sum(
@@ -582,16 +600,23 @@ def _finish_projection(*, state, revision: int, scenario_id: str,
         scope=state.scope, revision=revision, scenario_id=scenario_id,
         scenario_kind=scenario_kind, checked_at=checked,
         snapshot_digest=snapshot_digest, scenario_digest=scenario_digest,
-        baseline_equity=baseline_equity, stressed_equity=stressed_equity,
-        total_loss=total_loss_out, original_cost=original_cost_total,
-        original_risk=state.open_planned_risk_aud, drawdown=drawdown_out,
+        policy_digest=policy.sha256, baseline_equity=baseline_equity,
+        stressed_equity=stressed_equity, total_loss=total_loss_out,
+        original_cost=original_cost_total, original_risk=state.open_planned_risk_aud,
+        held_risk=held_risk, pending_risk=pending_risk, drawdown=drawdown_out,
         bucket_losses=buckets, positions=ordered_positions, reasons=ordered_reasons,
     )
     return MarketStressProjection(
-        state.scope, revision, scenario_id, scenario_kind, checked,
-        snapshot_digest, scenario_digest, baseline_equity, stressed_equity,
-        total_loss_out, original_cost_total, state.open_planned_risk_aud,
-        drawdown_out, buckets, ordered_positions, ordered_reasons, digest,
+        scope=state.scope, revision=revision, scenario_id=scenario_id,
+        scenario_kind=scenario_kind, checked_at=checked,
+        snapshot_digest=snapshot_digest, scenario_digest=scenario_digest,
+        policy_digest=policy.sha256, baseline_equity_aud=baseline_equity,
+        stressed_equity_aud=stressed_equity, total_stress_loss_aud=total_loss_out,
+        original_cost_basis_aud=original_cost_total,
+        original_planned_risk_aud=state.open_planned_risk_aud,
+        held_planned_risk_aud=held_risk, pending_planned_risk_aud=pending_risk,
+        drawdown_pct=drawdown_out, bucket_losses=buckets,
+        positions=ordered_positions, reasons=ordered_reasons, projection_digest=digest,
     )
 
 
@@ -687,7 +712,12 @@ def project_gap_stress(
     now: datetime,
     policy: StressPolicy | None = None,
 ) -> MarketStressProjection:
-    """Project explicit gap fills below stops without treating stops as hard floors."""
+    """Project gap fills without treating stops as floors or assuming independence.
+
+    The gap contract has no qualified correlation mapping. Every affected
+    position is assigned to one conservative joint stress bucket; symbol
+    identity alone is not evidence of independent risk.
+    """
     if type(snapshot_evidence) is not PaperRiskSnapshotEvidence:
         raise TypeError("Validated paper risk snapshot evidence required")
     if type(scenario) is not GapStressScenario:
@@ -726,10 +756,10 @@ def project_gap_stress(
         loss = baseline - stressed
         if loss < 0:
             raise StressVerificationError("Gap fill does not produce an adverse loss")
-        rows.append((position, position.symbol, None, gap.stop_price_aud,
+        rows.append((position, _JOINT_GAP_BUCKET, None, gap.stop_price_aud,
                      gap.fill_price_aud, stressed, loss))
         total_loss += loss
-        per_bucket[position.symbol] = loss
+        per_bucket[_JOINT_GAP_BUCKET] = per_bucket.get(_JOINT_GAP_BUCKET, Fraction(0)) + loss
     return _finish_projection(
         state=state, revision=expected_revision, scenario_id=scenario.scenario_id,
         scenario_kind=StressKind.GAP,
