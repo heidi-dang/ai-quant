@@ -9,10 +9,11 @@ import json
 from hashlib import sha256
 
 from ai_quant.contracts import SpotInstrument, canonical_hash
+from ai_quant.domain import Environment, Scope
 from ai_quant.paper_valuation import InstrumentForm
 from ai_quant.professional_rules import (
     EvidenceStatus, GapEvidence, OutcomeKind, OutcomeScenario, PaperRuleRequest,
-    ProbabilityEvidence, RuleApplicability, RuleId, RuleStatus, ScenarioEvidence,
+    ProbabilityEvidence, RuleApplicability, RuleId, RuleMetric, RuleStatus, ScenarioEvidence,
     RULEBOOK, RULEBOOK_SHA256, evaluate_professional_rules, verify_rule_report,
 )
 from tests.test_paper_exposure import fixture, pending, proposal, MANDATE, SCOPE, T
@@ -219,7 +220,7 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(report, receipts=(report.receipts[0],) + report.receipts[:-1])
         rows = list(report.receipts)
-        rows[33] = replace(rows[33], status=RuleStatus.PASS, evidence_sha256=("a" * 64,))
+        rows[33] = replace(rows[33], status=RuleStatus.PASS)
         with self.assertRaises(ValueError):
             replace(report, receipts=tuple(rows))
 
@@ -237,3 +238,131 @@ class RuleTests(unittest.TestCase):
         ):
             with self.subTest(obj=obj, changes=changes), self.assertRaises((ValueError, TypeError)):
                 replace(obj, **changes)
+
+
+class IndependentEvidenceRegressionTests(unittest.TestCase):
+    def test_recomputed_digest_does_not_cure_unreconciled_balance_or_unknown_liability(self):
+        for snapshot in (
+            replace(SNAPSHOT, unknown_liabilities=True),
+            replace(SNAPSHOT, balance=replace(SNAPSHOT.balance, opening_cash_aud=D("1001"))),
+        ):
+            exposure = replace(EXPOSURE, snapshot_sha256=snapshot.sha256)
+            report = evaluate(snapshot_evidence=snapshot, expected_snapshot_digest=snapshot.sha256,
+                              exposure_evidence=exposure, expected_exposure_digest=exposure.sha256)
+            for rule in (RuleId.PR01, RuleId.PR02, RuleId.PR03, RuleId.PR04, RuleId.PR05):
+                self.assertEqual(report.receipt(rule).status, RuleStatus.FAIL)
+            self.assertFalse(report.actionable)
+
+    def test_recomputed_exposure_digest_cannot_cure_unknown_correlations(self):
+        for exposure in (
+            replace(EXPOSURE, correlations=()),
+            replace(EXPOSURE, correlations=(replace(EXPOSURE.correlations[0], verified=False),)),
+        ):
+            report = evaluate(exposure_evidence=exposure, expected_exposure_digest=exposure.sha256)
+            self.assertEqual(report.receipt(RuleId.PR04).status, RuleStatus.FAIL)
+            self.assertEqual(report.receipt(RuleId.PR07).status, RuleStatus.FAIL)
+            self.assertEqual(report.receipt(RuleId.PR28).status, RuleStatus.FAIL)
+            self.assertFalse(report.hard_rules_pass)
+
+    def test_instrument_timestamp_omission_and_rehashed_wrong_market(self):
+        absent = evaluate(instrument_observed_at=None)
+        self.assertEqual(absent.receipt(RuleId.PR16).status, RuleStatus.UNQUALIFIED)
+        self.assertEqual(absent.receipt(RuleId.PR05).status, RuleStatus.UNQUALIFIED)
+        for instrument in (replace(INSTRUMENT, venue="other-venue"),
+                           replace(INSTRUMENT, base="ETH")):
+            report = evaluate(instrument=instrument,
+                              expected_instrument_digest=canonical_hash(instrument.to_dict()))
+            for rule in (RuleId.PR05, RuleId.PR16, RuleId.PR24):
+                self.assertEqual(report.receipt(rule).status, RuleStatus.FAIL)
+
+    def test_allocation_includes_cost_even_when_principal_fits(self):
+        request = replace(REQUEST, mandate=replace(MANDATE, capital_aud=D("20")))
+        report = evaluate(request)
+        self.assertEqual(metrics(report.receipt(RuleId.PR02))["authorized_equity_aud"], Fraction(20))
+        self.assertEqual(report.receipt(RuleId.PR02).status, RuleStatus.FAIL)
+        self.assertEqual(report.receipt(RuleId.PR01).status, RuleStatus.FAIL)
+        self.assertFalse(report.hard_rules_pass)
+
+    def test_rehashed_independent_evidence_scope_and_time_mismatch_denied(self):
+        for scenario in (
+            replace(SCENARIOS, scope=Scope("other", Environment.PAPER)),
+            replace(SCENARIOS, proposal_sha256="f" * 64),
+            replace(SCENARIOS, observed_at=T + timedelta(seconds=1)),
+            replace(SCENARIOS, observed_at=T - timedelta(seconds=61)),
+        ):
+            report = evaluate(scenarios=scenario, expected_scenarios_digest=scenario.sha256)
+            self.assertEqual(report.receipt(RuleId.PR12).status, RuleStatus.FAIL)
+            self.assertEqual(report.receipt(RuleId.PR13).status, RuleStatus.FAIL)
+        unpinned = evaluate(expected_scenarios_digest=None)
+        self.assertEqual(unpinned.receipt(RuleId.PR13).status, RuleStatus.UNQUALIFIED)
+
+    def test_no_loss_scenario_cannot_certify_reward_risk(self):
+        scenario = replace(SCENARIOS, scenarios=(
+            SCENARIOS.scenarios[0],
+            OutcomeScenario(OutcomeKind.LOSS, D("0.2"), D("0"), D("0"), D("0")),
+            OutcomeScenario(OutcomeKind.NO_FILL, D("0.1"), D("0"), D("0"), D("0")),
+        ))
+        report = evaluate(scenarios=scenario, expected_scenarios_digest=scenario.sha256)
+        self.assertEqual(report.receipt(RuleId.PR13).status, RuleStatus.PASS)
+        self.assertEqual(report.receipt(RuleId.PR12).status, RuleStatus.UNQUALIFIED)
+        self.assertFalse(report.hard_rules_pass)
+
+    def test_report_cannot_relax_hardness_or_manufacture_applicability(self):
+        report = evaluate()
+        for overrides in (
+            {"rulebook_version": "other"}, {"rulebook_sha256": "f" * 64},
+            {"form": "linear_spot"}, {"context_sha256": "f" * 64},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises((ValueError, TypeError)):
+                replace(report, **overrides)
+        for rule, overrides in (
+            (RuleId.PR01, {"hard": False}),
+            (RuleId.PR06, {"status": RuleStatus.NOT_APPLICABLE,
+                          "applicability": RuleApplicability.NOT_APPLICABLE}),
+            (RuleId.PR02, {"applicability": RuleApplicability.UNKNOWN}),
+            (RuleId.PR02, {"applicability": RuleApplicability.NOT_APPLICABLE}),
+            (RuleId.PR25, {"applicability": RuleApplicability.APPLICABLE}),
+            (RuleId.PR34, {"status": RuleStatus.PASS}),
+        ):
+            rows = list(report.receipts)
+            index = int(rule.value[2:]) - 1
+            rows[index] = replace(rows[index], **overrides)
+            with self.subTest(rule=rule, overrides=overrides), self.assertRaises(ValueError):
+                replace(report, receipts=tuple(rows))
+        with self.assertRaises(ValueError):
+            replace(report, form=InstrumentForm.INVERSE)
+
+    def test_untyped_or_malformed_independent_receipts_cannot_claim_pass(self):
+        report = evaluate()
+        receipt = report.receipt(RuleId.PR02)
+        for overrides in (
+            {"status": "PASS"}, {"hard": 1}, {"explanation": ""},
+            {"evidence_sha256": ()}, {"evidence_sha256": ("a" * 64, "a" * 64)},
+            {"evidence_sha256": ("invalid",)}, {"metrics": (object(),)},
+            {"metrics": receipt.metrics * 2},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises((ValueError, TypeError)):
+                replace(receipt, **overrides)
+        with self.assertRaises(TypeError):
+            RuleMetric("capital", 1.0)
+        with self.assertRaises(TypeError):
+            verify_rule_report(object(), expected_report_digest=report.sha256,
+                               expected_context_digest=report.context_sha256)
+
+    def test_malformed_evidence_and_request_metadata_reject_before_evaluation(self):
+        for record, changes in (
+            (REQUEST, {"schema_version": True}), (REQUEST, {"scope": None}),
+            (REQUEST, {"mandate": object()}), (REQUEST, {"venue": ""}),
+            (SCENARIOS, {"status": "verified"}), (SCENARIOS, {"evidence_sha256": "bogus"}),
+            (SCENARIOS.scenarios[0], {"kind": "win"}),
+            (SCENARIOS.scenarios[0], {"probability": D("1.1")}),
+            (SCENARIOS.scenarios[0], {"gross_loss_aud": D("1")}),
+            (SCENARIOS.scenarios[1], {"gross_profit_aud": D("10"), "gross_loss_aud": D("0")}),
+        ):
+            with self.subTest(changes=changes), self.assertRaises((ValueError, TypeError)):
+                replace(record, **changes)
+        for kwargs in ({"snapshot_evidence": object()}, {"probability": "verified"}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(TypeError):
+                evaluate(**kwargs)
+        with self.assertRaises(TypeError):
+            evaluate_professional_rules(object())
