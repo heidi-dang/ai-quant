@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Partial | Read-only synthetic market, administration and learning view projections; actual webapp and E2E authorization/UX qualification pending. |
 | G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,082 verified methods; 98.43% Python lines and 96.40% expanded critical branches; twelve exact synthetic mutant checks, full invariant/mutation catalogue pending. |
+| G20 | Test adequacy | Partial | 1,280 verified methods; 98.61% Python lines and 96.95% expanded critical branches; twelve exact synthetic mutant checks, full invariant/mutation catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |

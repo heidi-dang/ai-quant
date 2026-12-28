@@ -139,3 +139,7 @@ The integrated Sprint 10 candidate `38ab889da5b02e4fe64473b5ac2f2c71a56bd0ec` in
 ## Integrated Sprint 11 candidate inventory
 
 The source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e` contains 251 committed regular files, 55 static import roots and seven pinned component entries. Independent regeneration matched all five requested artifact hashes and the canonical inventory SHA-256 `3fc9ab7b85968108a1d6fad94b2755f354ff2f8d8d399aec538a983bb2c6bbfc`. This receipt identifies the measured commit before this evidence-only documentation update. No vulnerability scan, signed release attestation or full runtime closure is claimed; G19 remains partial.
+
+## Integrated Sprint 12 candidate inventory
+
+The source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09` has 282 committed regular files, 55 static import roots and seven pinned components. Canonical regeneration and all five requested artifact hashes passed; the inventory SHA-256 was `18afdfdf74e7ca6afe1338b59da9054b7bfe52069fa885a28c2963a1d02557ea`. G19 remains partial: the inventory is not a vulnerability scan, full dependency closure or signed attestation.
