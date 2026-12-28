@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+import secrets
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -46,6 +46,20 @@ def summarize(report, expected_files):
             "critical_branches": branches,
             "thresholds_met": (lines["covered"] * 100 >= lines["total"] * 90
                                and branches["covered"] * 100 >= branches["total"] * 95)}
+
+
+def private_root():
+    # Migration guards intentionally accept an alphanumeric fixture suffix only.
+    # tempfile's default random alphabet can include underscores, so allocate
+    # exclusively using the same permitted path shape without changing guards.
+    for _ in range(16):
+        path = Path("/tmp") / ("ai-quant-driver." + secrets.token_hex(8))
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return path
+    raise RuntimeError("unable to allocate a unique private coverage fixture")
 
 
 @contextmanager
@@ -120,7 +134,7 @@ def main():
             os.environ.pop(key)
     os.environ["PSYCOPG_IMPL"] = "python"
     os.environ["PYTHONPATH"] = str(REPO / "src")
-    root = Path(tempfile.mkdtemp(prefix="ai-quant-driver.", dir="/tmp"))
+    root = private_root()
     print(f"Private evidence directory: {root}", flush=True)
     cov = coverage.Coverage(branch=True, source=["ai_quant"], config_file=False, timid=True,
                             data_file=str(root / ".coverage"))

@@ -63,3 +63,12 @@ class CoverageQualificationTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(module.critical("src/ai_quant/" + name))
         self.assertFalse(module.critical("src/ai_quant/research_metrics.py"))
+
+    def test_private_fixture_directory_matches_migration_guard(self):
+        root = module.private_root()
+        self.addCleanup(root.rmdir)
+        self.assertRegex(str(root / "socket"), r"^/tmp/ai-quant-driver\.[A-Za-z0-9]+/socket$")
+        self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+        second = module.private_root()
+        self.addCleanup(second.rmdir)
+        self.assertNotEqual(root, second)
