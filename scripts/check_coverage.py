@@ -15,7 +15,10 @@ CRITICAL = {"contracts.py", "domain.py", "event_wire.py", "recovery_wire.py",
             "risk.py", "market_admission.py", "professional_rules.py", "research_jobs.py", "research_job_store.py",
             "research_model_registry.py", "strategy_contract.py", "research_rate_budget.py",
             "research_indicators.py", "research_regimes.py", "research_depth_cost.py",
-            "research_trial_control.py", "research_uncertainty.py", "research_worker_fixture.py"}
+            "research_trial_control.py", "research_uncertainty.py", "research_worker_fixture.py",
+            "research_adapter_contract.py", "research_surveillance.py", "research_knowledge.py",
+            "research_resource_budget.py", "research_registry_store.py", "research_schedule.py",
+            "research_release_contract.py", "research_dataset_store.py", "research_mcp_fixture.py", "research_drift.py"}
 
 
 def critical(path):
