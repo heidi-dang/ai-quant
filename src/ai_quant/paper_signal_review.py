@@ -8,7 +8,7 @@ and missing challenge reviews deny readiness. No result can be actionable or
 promote/recommend a strategy.
 """
 from dataclasses import dataclass, fields, is_dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 import hmac
@@ -29,7 +29,9 @@ from ai_quant.research_metrics import (
     CalibrationReceipt, MetricPlan, MetricStatus, OutcomeDataset, evaluate_training_prior,
 )
 from ai_quant.research_uncertainty import BootstrapPlan, BootstrapStatus, evaluate_uncertainty
-from ai_quant.research_validation import ExperimentPlan, SplitReceipt, SyntheticDataset, ValidationStatus
+from ai_quant.research_validation import (
+    ExperimentPlan, SplitReceipt, SyntheticDataset, ValidationStatus, qualify_experiment,
+)
 from ai_quant.strategy_contract import EvidenceFrame, StrategySpec, StrategyStatus, evaluate_strategy
 
 _SHA = re.compile(r"[a-f0-9]{64}")
@@ -60,6 +62,33 @@ def _wire(value):
     if is_dataclass(value):
         return {field.name: _wire(getattr(value, field.name)) for field in fields(value)}
     return value
+
+
+def _exact_reproduction(expected, supplied):
+    """Compare evaluator output structurally, not Python numeric equality.
+
+    Canonical wire digests remain independent content pins; they do not encode
+    every runtime type (for example Decimal and its string wire representation).
+    The trusted reconstruction defines the exact expected types throughout.
+    """
+    kind = type(expected)
+    if type(supplied) is not kind:
+        return False
+    if kind is Decimal:
+        return expected.as_tuple() == supplied.as_tuple()
+    if kind is datetime:
+        return (supplied.tzinfo is timezone.utc and supplied.fold == 0
+                and expected == supplied)
+    if isinstance(expected, Enum):
+        return expected is supplied
+    if kind is tuple:
+        return len(expected) == len(supplied) and all(
+            _exact_reproduction(left, right) for left, right in zip(expected, supplied)
+        )
+    if is_dataclass(expected):
+        return all(_exact_reproduction(getattr(expected, field.name), getattr(supplied, field.name))
+                   for field in fields(expected))
+    return expected == supplied
 
 
 def _hash(kind, value):
@@ -185,6 +214,14 @@ class CalibrationPreimage:
             "receipt": _wire(self.receipt)})
 
     def reproduce(self, report):
+        # Both upstream evaluators compare their reconstructed split using
+        # dataclass equality. Verify exact typed split evidence here as well.
+        split = qualify_experiment(
+            self.dataset, self.experiment, expected_plan_sha256=self.split.plan_sha256,
+            evaluated_at=self.split.evaluated_at,
+        )
+        if not _exact_reproduction(split, self.split):
+            raise ValueError("Chronological split does not reproduce exactly")
         calibration = evaluate_training_prior(self.dataset, self.experiment, self.split,
             self.outcomes, self.metric_plan, expected_plan_sha256=self.metric_plan.sha256,
             evaluated_at=self.receipt.evaluated_at)
@@ -432,7 +469,7 @@ def review_signal(report: OpportunityReport | None, policy: SignalPolicy,
 
     invalid = []
     try:
-        if evidence.rule_inputs.reproduce() != report.rule_report:
+        if not _exact_reproduction(evidence.rule_inputs.reproduce(), report.rule_report):
             invalid.append(SignalReason.RULE_PREIMAGE_MISMATCH)
     except (ValueError, TypeError):
         invalid.append(SignalReason.RULE_PREIMAGE_MISMATCH)
@@ -441,21 +478,21 @@ def review_signal(report: OpportunityReport | None, policy: SignalPolicy,
             expected_spec_sha256=report.pins.strategy_sha256,
             expected_frame_sha256=report.pins.strategy_frame_sha256,
             decision_at=report.strategy.decision_at, holding_since=report.strategy.holding_since)
-        if strategy != report.strategy:
+        if not _exact_reproduction(strategy, report.strategy):
             invalid.append(SignalReason.STRATEGY_PREIMAGE_MISMATCH)
     except (ValueError, TypeError):
         invalid.append(SignalReason.STRATEGY_PREIMAGE_MISMATCH)
     calibration = None
     try:
         calibration, interval = evidence.calibration.reproduce(report)
-        if calibration != evidence.calibration.receipt:
+        if not _exact_reproduction(calibration, evidence.calibration.receipt):
             invalid.append(SignalReason.CALIBRATION_PREIMAGE_MISMATCH)
-        if interval != report.uncertainty:
+        if not _exact_reproduction(interval, report.uncertainty):
             invalid.append(SignalReason.UNCERTAINTY_PREIMAGE_MISMATCH)
     except (ValueError, TypeError):
         invalid.append(SignalReason.CALIBRATION_PREIMAGE_MISMATCH)
     try:
-        if evidence.depth.reproduce(report.depth.cutoff) != report.depth:
+        if not _exact_reproduction(evidence.depth.reproduce(report.depth.cutoff), report.depth):
             invalid.append(SignalReason.DEPTH_PREIMAGE_MISMATCH)
     except (ValueError, TypeError):
         invalid.append(SignalReason.DEPTH_PREIMAGE_MISMATCH)

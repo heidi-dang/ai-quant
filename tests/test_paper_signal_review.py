@@ -273,3 +273,43 @@ class PaperSignalReviewTests(unittest.TestCase):
         wrong_plan=replace(evidence.calibration.metric_plan,outcomes_sha256="0"*64)
         changed=replace(evidence,calibration=replace(evidence.calibration,metric_plan=wrong_plan))
         self.assertIn(SignalReason.CALIBRATION_PREIMAGE_MISMATCH,review(report,changed).reasons)
+
+    def test_replayed_calibration_rejects_equal_but_differently_typed_fields(self):
+        report=opp.make_report()
+        evidence=proof(report)
+        cal=evidence.calibration.receipt
+        bin0=cal.validation.reliability_bins[0]
+        variants=(
+            replace(cal,training=replace(cal.training,filled=D("4"))),
+            replace(cal,training=replace(cal.training,no_fill=False)),
+            replace(cal,training_probability=str(cal.training_probability)),
+            replace(cal,training_probability=D("0.5")),
+            replace(cal,validation=replace(cal.validation,reliability_bins=(
+                replace(bin0,supported=int(bin0.supported)),*cal.validation.reliability_bins[1:]))),
+            replace(cal,split_status=cal.split_status.value),
+            replace(cal,evaluated_at=cal.evaluated_at.replace(fold=1)),
+        )
+        for malformed in variants:
+            altered=replace(evidence,calibration=replace(evidence.calibration,receipt=malformed))
+            with self.subTest(malformed=malformed):
+                result=review(report,altered)
+                self.assertEqual(result.status,SignalStatus.INVALID)
+                self.assertIn(SignalReason.CALIBRATION_PREIMAGE_MISMATCH,result.reasons)
+                self.assertFalse(result.actionable)
+        # A Decimal/string alias has the same legacy wire representation;
+        # an unchanged caller pin is no substitute for typed reconstruction.
+        alias=replace(evidence,calibration=replace(evidence.calibration,receipt=variants[2]))
+        self.assertEqual(alias.sha256,evidence.sha256)
+        self.assertIn(SignalReason.CALIBRATION_PREIMAGE_MISMATCH,
+                      review(report,alias,expected_evidence_sha256=evidence.sha256).reasons)
+
+    def test_replayed_split_requires_exact_typed_seed(self):
+        report=opp.make_report()
+        evidence=proof(report)
+        split=evidence.calibration.split
+        altered=replace(evidence,calibration=replace(evidence.calibration,
+                        split=replace(split,seed=D(split.seed))))
+        self.assertEqual(split,altered.calibration.split)
+        result=review(report,altered)
+        self.assertEqual(result.status,SignalStatus.INVALID)
+        self.assertIn(SignalReason.CALIBRATION_PREIMAGE_MISMATCH,result.reasons)
