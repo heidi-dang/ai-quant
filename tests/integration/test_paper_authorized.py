@@ -8,10 +8,12 @@ from pathlib import Path
 import unittest
 from uuid import uuid4
 
-from ai_quant.contracts import SpotInstrument
+from ai_quant.contracts import SpotInstrument, canonical_hash, canonical_json
 from ai_quant.domain import Environment, FinancialSnapshot, Mandate, Scope, SpotProposal
 from ai_quant.paper_authorized import consume_authorized_fixture
-from ai_quant.paper_workflow import FixtureRequest, _admit
+from ai_quant.paper_workflow import FixtureRequest, _admit, candidate_intent_wire
+from ai_quant.paper_event_replay import encode_event, replay_order
+from ai_quant.paper_lifecycle import FillEvent, FinalizeEvent
 
 D = Decimal
 ROOT = os.environ.get("AI_QUANT_DRIVER_TEST_ROOT")
@@ -30,12 +32,13 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
             conn.execute("CREATE DATABASE ai_quant_paper_authority_fixture")
         with cls.connect() as conn:
             root = Path(__file__).resolve().parents[2] / "database/migrations"
-            for path in sorted(root.glob("000[1-5]_*.sql")):
+            for path in sorted(root.glob("000[1-7]_*.sql")):
                 conn.execute(path.read_text())
             for suffix, role in (
                 ("admin", "ai_quant_paper_mandate_admin"),
                 ("authorizer", "ai_quant_paper_authorizer"),
                 ("admitter", "ai_quant_paper_admitter"),
+                ("recorder", "ai_quant_paper_position_recorder"),
             ):
                 login = "paper_authorized_" + suffix + "_fixture"
                 conn.execute(f"CREATE ROLE {login} LOGIN NOINHERIT")
@@ -107,6 +110,9 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
         with self.connect("paper_authorized_admitter_fixture") as conn:
             conn.execute("SET ROLE ai_quant_paper_admitter")
             with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT paper_ledger.consume_authorization(%s,%s,%s,%s,%s,%s,%s,%s)",
+                             ("paper",req.proposal.scope.sleeve,auth,req.order_id,_admit(req).intent_digest,1,epoch,D("41")))
+            with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 conn.execute("SELECT paper_ledger.reserve('paper',%s,%s,%s,1)",
                              (req.proposal.scope.sleeve, str(uuid4()), "a"*64))
 
@@ -122,3 +128,46 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
         with self.assertRaises(self.psycopg.Error):
             self.consume(req, auth, epoch)
         self.assertEqual(self.count(req), 0)
+
+    def test_bound_grant_to_recorded_position_without_duplicate_cash(self):
+        req = self.fixture()
+        epoch = self.activate(req)
+        auth = str(uuid4())
+        self.assertTrue(self.authorize(req, auth, epoch))
+        self.assertTrue(self.consume(req, auth, epoch).created)
+        admission = _admit(req)
+        scope = req.proposal.scope
+        fill = FillEvent(str(uuid4()), scope, req.order_id, 1,
+                         req.admission_at+timedelta(seconds=1), "fill", D("2"), D("19"), D("0.5"))
+        final = FinalizeEvent(str(uuid4()), scope, req.order_id, 2,
+                              req.admission_at+timedelta(seconds=2), D("2"), D("0.5"), D("38.5"))
+        evidence = tuple(encode_event(event, observed_at=event.occurred_at) for event in (fill, final))
+        receipt = replay_order(admission.intent, evidence, instrument=req.instrument).settlement
+        digest = canonical_hash({"kind": "paper-fixture-settlement", "schema_version": 1,
+                                 "intent_digest": admission.intent_digest,
+                                 "replay_hash": receipt.replay_hash,
+                                 "settlement_event_id": receipt.settlement_event_id})
+        with self.connect() as conn:
+            for envelope, payload in evidence:
+                self.assertTrue(conn.execute("SELECT paper_ledger.append_event(%s,%s,%s,%s,%s,%s)",
+                    ("paper", scope.sleeve, req.order_id, canonical_json(envelope.to_dict()).decode(),
+                     canonical_hash(envelope.to_dict()), canonical_json(payload).decode())).fetchone()[0])
+            self.assertTrue(conn.execute("SELECT paper_ledger.settle(%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("paper",scope.sleeve,req.order_id,receipt.settlement_event_id,digest,receipt.terminal_status,
+                 receipt.spend_aud,receipt.fee_aud)).fetchone()[0])
+            before = conn.execute("SELECT available_cash_aud,reserved_cash_aud,consumed_cash_aud "
+                                  "FROM paper_ledger.balances WHERE sleeve_id=%s",(scope.sleeve,)).fetchone()
+        with self.connect("paper_authorized_recorder_fixture") as conn:
+            conn.execute("SET ROLE ai_quant_paper_position_recorder")
+            args = ("paper",scope.sleeve,req.order_id,receipt.settlement_event_id,candidate_intent_wire(req).decode())
+            query = "SELECT paper_ledger.acquire_position(%s,%s,%s,%s,%s)"
+            self.assertTrue(conn.execute(query,args).fetchone()[0])
+            self.assertFalse(conn.execute(query,args).fetchone()[0])
+            self.assertEqual(conn.execute("SELECT acquired_quantity,principal_aud,fee_aud,total_cost_aud "
+                "FROM paper_ledger.position_balances WHERE sleeve_id=%s",(scope.sleeve,)).fetchone(),
+                (D("2"),D("38"),D("0.5"),D("38.5")))
+        with self.connect() as conn:
+            after = conn.execute("SELECT available_cash_aud,reserved_cash_aud,consumed_cash_aud "
+                                 "FROM paper_ledger.balances WHERE sleeve_id=%s",(scope.sleeve,)).fetchone()
+        self.assertEqual(before, after)
+        self.assertEqual(after,(D("961.5"),D("0"),D("38.5")))

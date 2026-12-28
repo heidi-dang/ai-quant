@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 import unittest
 from uuid import UUID
 
+from ai_quant.contracts import SpotInstrument
 from ai_quant.domain import Environment, Scope, SpotProposal
 from ai_quant.event_wire import parse_event_wire, serialize_event_wire
 from ai_quant.paper_event_replay import encode_event, replay_order
@@ -17,6 +18,12 @@ from ai_quant.paper_positions import PositionInput, derive_positions
 D = Decimal
 T = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SCOPE = Scope("position-fixture", Environment.PAPER)
+
+
+def instrument(symbol="TEST/AUD"):
+    return SpotInstrument("synthetic-test", symbol.split("/")[0], "AUD", 8, 8,
+                          D("0.00000001"), D("0.00000001"), D("0.00000001"),
+                          D("1000"), D("0.00000001"))
 
 
 def case(number=1, *, scope=SCOPE, symbol="TEST/AUD", partial=False,
@@ -37,7 +44,7 @@ def case(number=1, *, scope=SCOPE, symbol="TEST/AUD", partial=False,
     events.append(FinalizeEvent(*event_meta(len(events) + 1), D(quantity), D(fee), D(cash)))
     pairs = tuple(encode_event(event, observed_at=event.occurred_at) for event in events)
     receipt = replay_order(intent, pairs).settlement
-    return PositionInput(intent, receipt, tuple(serialize_event_wire(*pair) for pair in pairs))
+    return PositionInput(intent, receipt, tuple(serialize_event_wire(*pair) for pair in pairs), instrument(symbol))
 
 
 class PaperPositionTests(unittest.TestCase):
@@ -59,6 +66,18 @@ class PaperPositionTests(unittest.TestCase):
         self.assertEqual(len(result.evidence_digest), 64)
         with self.assertRaises(FrozenInstanceError):
             test.quantity = D("0")
+
+    def test_instrument_lattice_and_venue_are_bound(self):
+        first = case()
+        with self.assertRaises(ValueError):
+            derive_positions(SCOPE, (replace(first, instrument=replace(first.instrument,
+                lot_size=D("0.01"), min_quantity=D("0.01"))),))
+        other = replace(case(2), instrument=replace(first.instrument, venue="synthetic-other"))
+        evidence = derive_positions(SCOPE, (first, other))
+        self.assertEqual(len(evidence.positions), 2)
+        self.assertEqual({p.venue for p in evidence.positions}, {"synthetic-test", "synthetic-other"})
+        self.assertNotEqual(evidence.acquisitions[0].instrument_digest,
+                            evidence.acquisitions[1].instrument_digest)
 
     def test_order_independent_replay_and_exact_retries(self):
         first, second = case(), case(2)
@@ -106,7 +125,7 @@ class PaperPositionTests(unittest.TestCase):
         second_pairs[0] = encode_event(replace(event, fill_id="fill-1"),
                                        observed_at=event.occurred_at)
         changed = PositionInput(second.intent, replay_order(second.intent, second_pairs).settlement,
-                                tuple(serialize_event_wire(*pair) for pair in second_pairs))
+                                tuple(serialize_event_wire(*pair) for pair in second_pairs), second.instrument)
         with self.assertRaises(ValueError):
             derive_positions(SCOPE, (first, changed))
 
@@ -118,7 +137,7 @@ class PaperPositionTests(unittest.TestCase):
         pairs[0] = encode_event(replace(second_event, event_id=first_event.event_id),
                                 observed_at=second_event.occurred_at)
         changed = PositionInput(second.intent, replay_order(second.intent, pairs).settlement,
-                                tuple(serialize_event_wire(*pair) for pair in pairs))
+                                tuple(serialize_event_wire(*pair) for pair in pairs), second.instrument)
         with self.assertRaises(ValueError):
             derive_positions(SCOPE, (first, changed))
         self.assertNotEqual(derive_positions(SCOPE, (second,)).evidence_digest,
@@ -137,7 +156,7 @@ class PaperPositionTests(unittest.TestCase):
         )
         pairs = tuple(encode_event(event, observed_at=event.occurred_at) for event in events)
         item = PositionInput(intent, replay_order(intent, pairs).settlement,
-                             tuple(serialize_event_wire(*pair) for pair in pairs))
+                             tuple(serialize_event_wire(*pair) for pair in pairs), instrument(intent.proposal.symbol))
         result = derive_positions(SCOPE, (item,))
         self.assertEqual(result.positions[0].quantity, D("1.125"))
         self.assertEqual(result.positions[0].principal_cost_aud, D("22.325"))
@@ -168,7 +187,7 @@ class PaperPositionTests(unittest.TestCase):
         )
         pairs = tuple(encode_event(event, observed_at=event.occurred_at) for event in events)
         item = PositionInput(intent, replay_order(intent, pairs).settlement,
-                             tuple(serialize_event_wire(*pair) for pair in pairs))
+                             tuple(serialize_event_wire(*pair) for pair in pairs), instrument(intent.proposal.symbol))
         result = derive_positions(SCOPE, (item,))
         self.assertEqual(result.positions, ())
         self.assertEqual(result.total_cost_basis_aud, 0)

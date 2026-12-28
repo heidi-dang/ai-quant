@@ -31,7 +31,7 @@ def consume_authorized_fixture(connection, request: FixtureRequest, *,
             or info.user != "paper_authorized_admitter_fixture" or connection.autocommit is not True):
         raise ValueError("Expected a private Unix-socket paper admission fixture")
     admission = _admit(request)
-    assert admission.intent is not None and admission.intent_digest is not None
+    assert admission.intent is not None and admission.intent_digest is not None and admission.intent_wire is not None
     intent = admission.intent
     with connection.transaction():
         with connection.cursor() as cursor:
@@ -48,9 +48,10 @@ def consume_authorized_fixture(connection, request: FixtureRequest, *,
                     for stamp in evidence_times) or current_time >= request.proposal.expires_at):
                 raise ValueError("Paper admission candidate is no longer current")
             cursor.execute(
-                "SELECT paper_ledger.consume_authorization(%s,%s,%s,%s,%s,%s,%s,%s)",
+                "SELECT paper_ledger.consume_bound_authorization(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 ("paper", intent.scope.sleeve, authorization_id, intent.order_id,
-                 admission.intent_digest, mandate_version, epoch, admission.risk.cash_commitment_aud),
+                 admission.intent_digest, mandate_version, epoch, admission.risk.cash_commitment_aud,
+                 admission.intent_wire.decode("utf-8")),
             )
             row = cursor.fetchone()
             if row is None or len(row) != 1 or type(row[0]) is not bool:

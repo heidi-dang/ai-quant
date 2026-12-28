@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 import re
 
-from ai_quant.contracts import SpotInstrument, canonical_hash
+from ai_quant.contracts import SpotInstrument, canonical_json
+from hashlib import sha256
 from ai_quant.domain import FinancialSnapshot, Mandate, Scope, SpotProposal, utc_time
 from ai_quant.paper_lifecycle import PaperOrderIntent
 from ai_quant.risk import PaperDecision, evaluate_paper
@@ -41,11 +42,12 @@ class CandidateAssessment:
     reasons: tuple[CandidateReason, ...]
     intent: PaperOrderIntent | None
     intent_digest: str | None
+    intent_wire: bytes | None
 
     @property
     def allowed(self) -> bool:
         return (self.risk.allowed and not self.reasons
-                and self.intent is not None and self.intent_digest is not None)
+                and self.intent is not None and self.intent_digest is not None and self.intent_wire is not None)
 
 
 def _identifier(value: str) -> None:
@@ -70,11 +72,11 @@ def _domain_wire(value: Mandate | FinancialSnapshot | SpotProposal) -> dict[str,
     return wire
 
 
-def _intent_digest(intent: PaperOrderIntent, mandate: Mandate,
+def _intent_body(intent: PaperOrderIntent, mandate: Mandate,
                    snapshot: FinancialSnapshot, instrument: SpotInstrument,
                    expected_venue: str, instrument_observed_at: datetime,
-                   decision: PaperDecision) -> str:
-    return canonical_hash({
+                   decision: PaperDecision) -> dict[str, object]:
+    return {
         "contract": "paper-candidate",
         "schema_version": 1,
         "risk_policy": "paper-fixture-v1",
@@ -90,7 +92,7 @@ def _intent_digest(intent: PaperOrderIntent, mandate: Mandate,
         "risk": {"notional_aud": format(decision.notional_aud, "f"),
                  "planned_loss_aud": format(decision.planned_loss_aud, "f"),
                  "cash_commitment_aud": format(decision.cash_commitment_aud, "f")},
-    })
+    }
 
 
 def evaluate_candidate(mandate: Mandate, snapshot: FinancialSnapshot,
@@ -129,8 +131,8 @@ def evaluate_candidate(mandate: Mandate, snapshot: FinancialSnapshot,
         except ValueError:
             reasons.append(reason)
     if not decision.allowed or reasons:
-        return CandidateAssessment(decision, tuple(reasons), None, None)
+        return CandidateAssessment(decision, tuple(reasons), None, None, None)
     intent = PaperOrderIntent(order_id, proposal, now)
-    digest = _intent_digest(intent, mandate, snapshot, instrument, expected_venue,
-                            instrument_observed_at, decision)
-    return CandidateAssessment(decision, (), intent, digest)
+    wire = canonical_json(_intent_body(intent, mandate, snapshot, instrument, expected_venue,
+                                       instrument_observed_at, decision))
+    return CandidateAssessment(decision, (), intent, sha256(wire).hexdigest(), wire)

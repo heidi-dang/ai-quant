@@ -77,6 +77,13 @@ def _admit(request: FixtureRequest) -> CandidateAssessment:
     return decision
 
 
+def candidate_intent_wire(request: FixtureRequest) -> bytes:
+    """Return the exact immutable preimage of a validated fixture intent digest."""
+    assessment = _admit(request)
+    assert assessment.intent_wire is not None
+    return assessment.intent_wire
+
+
 def reserve_fixture(store: PaperPostgresFixtureStore, request: FixtureRequest) -> ReservationReceipt:
     """Commit a reservation for an admitted synthetic candidate.
 
