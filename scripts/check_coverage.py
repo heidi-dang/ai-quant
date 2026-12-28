@@ -12,7 +12,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 CRITICAL = {"contracts.py", "domain.py", "event_wire.py", "recovery_wire.py",
-            "risk.py", "market_admission.py"}
+            "risk.py", "market_admission.py", "professional_rules.py", "research_jobs.py"}
 
 
 def critical(path):
