@@ -14,7 +14,7 @@ import json
 import re
 from uuid import UUID
 
-from ai_quant.contracts import EventEnvelope, canonical_hash, canonical_json
+from ai_quant.contracts import EventEnvelope, SpotInstrument, canonical_hash, canonical_json
 from ai_quant.domain import Environment, Scope, exact_decimal
 from ai_quant.paper_lifecycle import (
     CancelEvent, CancelPhase, FillEvent, FinalizeEvent, OrderStatus, PaperEvent,
@@ -172,7 +172,8 @@ def _intent_body(intent: PaperOrderIntent) -> dict[str, object]:
 
 
 def replay_order(intent: PaperOrderIntent,
-                 evidence: Iterable[tuple[EventEnvelope, dict[str, object]]]) -> ReplayResult:
+                 evidence: Iterable[tuple[EventEnvelope, dict[str, object]]], *,
+                 instrument: SpotInstrument | None = None) -> ReplayResult:
     """Replay ordered evidence without side effects.
 
     Unique accepted envelopes are hashed in stream order together with the
@@ -183,6 +184,9 @@ def replay_order(intent: PaperOrderIntent,
     """
     state = open_order(intent)
     _uuid(intent.order_id)
+    if instrument is not None and (type(instrument) is not SpotInstrument
+                                   or instrument.symbol != intent.proposal.symbol):
+        raise ValueError("Instrument metadata does not match paper intent")
     seen: dict[str, EventEnvelope] = {}
     ordered = []
     last_observed = None
@@ -203,6 +207,8 @@ def replay_order(intent: PaperOrderIntent,
             raise ValueError("Paper replay unique evidence exceeds the fixture bound")
         if last_observed is not None and envelope.observed_at < last_observed:
             raise ValueError("Paper event observation time regressed")
+        if instrument is not None and type(event) is FillEvent:
+            instrument.validate_fill_price_quantity(event.price_aud, event.quantity)
         state = apply_event(state, event)
         last_observed = envelope.observed_at
         seen[envelope.event_id] = envelope

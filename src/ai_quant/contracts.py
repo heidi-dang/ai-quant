@@ -241,15 +241,21 @@ class SpotInstrument:
     def symbol(self) -> str:
         return f"{self.base}/{self.quote}"
 
-    def validate_price_quantity(self, price_aud: Decimal, quantity: Decimal) -> None:
-        """Reject values outside the exact spot lattice and minimum notional."""
+    def validate_fill_price_quantity(self, price_aud: Decimal, quantity: Decimal) -> None:
+        """Synthetic fill lattice; individual partial fills may be below order minimums."""
         validate_decimal(price_aud, positive=True)
         validate_decimal(quantity, positive=True)
-        price_units, quantity_units = _units(price_aud), _units(quantity)
-        if price_units % _units(self.tick_size):
+        if _units(price_aud) % _units(self.tick_size):
             raise ValueError("Price is not aligned to the tick")
-        if quantity_units % _units(self.lot_size):
+        if _units(quantity) % _units(self.lot_size):
             raise ValueError("Quantity is not aligned to the lot")
+        if quantity > self.max_quantity:
+            raise ValueError("Fill quantity exceeds instrument bounds")
+
+    def validate_price_quantity(self, price_aud: Decimal, quantity: Decimal) -> None:
+        """Reject values outside the exact spot lattice and minimum notional."""
+        self.validate_fill_price_quantity(price_aud, quantity)
+        price_units, quantity_units = _units(price_aud), _units(quantity)
         if not self.min_quantity <= quantity <= self.max_quantity:
             raise ValueError("Quantity is outside the instrument bounds")
         if price_units * quantity_units < _units(self.min_notional_aud) * _UNIT_FACTOR:
