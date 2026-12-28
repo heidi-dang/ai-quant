@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Accepted | Paper scope acaf301: 18 relations reconciled, unknown recovery held, fixture RPO zero lost committed effects, RTO 1.681 s; [receipt](evidence/G17-PAPER-20261228.json). |
 | G18 | Webapp | Pending | See master roadmap acceptance criteria. |
 | G19 | Security/dependencies | Partial | Selected provenance; full SBOM/licence/security scan pending. |
-| G20 | Test adequacy | Partial | 464 verified methods, full coverage/mutation qualification pending. |
+| G20 | Test adequacy | Partial | 465 verified methods, full coverage/mutation qualification pending. |
 | G21 | Host benchmark | Pending | See master roadmap acceptance criteria. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
