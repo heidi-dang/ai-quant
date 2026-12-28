@@ -32,7 +32,7 @@ cd ai-quant
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The offline test suite is local and uses synthetic inputs. The isolated PostgreSQL integration tests run separately via `bash scripts/test_paper_postgres.sh` with the approved PostgreSQL 16 fixture. Do not add API keys or real market-order tests to this repository.
+The offline test suite is local and uses synthetic inputs. The isolated PostgreSQL integration tests run separately via `bash scripts/test_paper_settlement.sh` with the approved PostgreSQL 16 fixture. The optional hash-locked driver and end-to-end synthetic transaction are verified with `bash scripts/test_paper_driver.sh`; neither script starts a network listener or uses an exchange account. Do not add API keys or real market-order tests to this repository.
 
 ## Repository layout
 
