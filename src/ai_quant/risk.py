@@ -3,9 +3,9 @@
 This is not a durable ledger, execution gateway, market model or order API.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from decimal import Context, Decimal, localcontext
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 from enum import Enum
 from threading import RLock
 
@@ -20,7 +20,10 @@ _MAX_AGGREGATE_RISK_PCT = Decimal(3)
 _MAX_AGE = timedelta(seconds=60)
 # Each input is bounded to 13 integer and 8 fractional digits. Products,
 # sums and percentage calculations are exact within this fixed context.
-_FINANCIAL_CONTEXT = Context(prec=80)
+_FINANCIAL_CONTEXT = Context(
+    prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+    capitals=1, clamp=0, flags=[], traps=[InvalidOperation, DivisionByZero, Overflow],
+)
 
 
 class Reason(Enum):
@@ -30,6 +33,7 @@ class Reason(Enum):
     UNKNOWN_COMMITMENTS = "unknown_commitments"
     STALE_SNAPSHOT = "stale_snapshot"
     STALE_PROPOSAL = "stale_proposal"
+    CLOCK_REGRESSION = "clock_regression"
     PROBABILITY_LIMIT = "probability_limit"
     NOTIONAL_LIMIT = "notional_limit"
     PLANNED_LOSS_LIMIT = "planned_loss_limit"
@@ -122,7 +126,31 @@ class PaperReservationBook:
         self._reserved_cash = _ZERO
         self._reserved_risk = _ZERO
         self._accepted: dict[str, tuple[SpotProposal, PaperDecision]] = {}
-        self._instrument_commitments: dict[str, tuple[Decimal, Decimal]] = {}
+        self._last_observed_at = state.observed_at
+        self._clock_compromised = False
+
+    def _related_commitments(self, proposal: SpotProposal) -> tuple[Decimal, Decimal]:
+        # Treat shared instrument or position-group identifiers as connected
+        # exposure. Follow transitive links and count every reservation once.
+        symbols = {proposal.symbol}
+        groups = {proposal.position_group_id}
+        included: set[str] = set()
+        notional = loss = _ZERO
+        changed = True
+        while changed:
+            changed = False
+            for identity, (candidate, decision) in self._accepted.items():
+                if identity in included:
+                    continue
+                if candidate.symbol not in symbols and candidate.position_group_id not in groups:
+                    continue
+                included.add(identity)
+                symbols.add(candidate.symbol)
+                groups.add(candidate.position_group_id)
+                notional += decision.notional_aud
+                loss += decision.planned_loss_aud
+                changed = True
+        return notional, loss
 
     @property
     def reserved_cash_aud(self) -> Decimal:
@@ -134,24 +162,26 @@ class PaperReservationBook:
             raise TypeError("Validated proposal required")
         utc_time(now)
         with self._lock, localcontext(_FINANCIAL_CONTEXT):
+            if now < self._last_observed_at:
+                self._clock_compromised = True
+            else:
+                self._last_observed_at = now
             previous = self._accepted.get(proposal.proposal_id)
             if previous is not None:
                 if previous[0] != proposal:
                     raise ValueError("Proposal identifier already has a different reservation")
+                # An existing receipt is historical evidence, not permission
+                # to create a new commitment or execute at replay time.
                 return previous[1]
-            # A caller-supplied group cannot split the same instrument to
-            # bypass a per-position cap in this conservative paper fixture.
-            group_notional, group_loss = self._instrument_commitments.get(
-                proposal.symbol, (_ZERO, _ZERO)
-            )
+            group_notional, group_loss = self._related_commitments(proposal)
             decision = _assess(self._mandate, self._state, proposal, now,
                                self._reserved_cash, self._reserved_risk, group_notional, group_loss)
+            if self._clock_compromised:
+                # There is no reconciliation or clock-recovery authority in
+                # this transient fixture. Block new reservations permanently.
+                decision = replace(decision, reasons=(*decision.reasons, Reason.CLOCK_REGRESSION))
             if decision.allowed:
                 self._reserved_cash += decision.cash_commitment_aud
                 self._reserved_risk += decision.planned_loss_aud
-                self._instrument_commitments[proposal.symbol] = (
-                    group_notional + decision.notional_aud,
-                    group_loss + decision.planned_loss_aud,
-                )
                 self._accepted[proposal.proposal_id] = (proposal, decision)
             return decision
