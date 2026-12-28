@@ -219,3 +219,62 @@ class PaperOrderBookTests(unittest.TestCase):
             BookRecovery(replace(INSTRUMENT, venue="kraken"), POLICY, epoch=1, started_at=T0)
         with self.assertRaises(ValueError):
             replace(POLICY, max_batch=0)
+
+    def test_malformed_feed_payloads_fail_closed(self):
+        # Reject decoded mutable collections and incorrectly typed rows rather
+        # than retaining the last apparently usable state.
+        malformed_snapshots = (
+            replace(snapshot(), bids=list(snapshot().bids)),
+            replace(snapshot(), bids=(("10.00", "2"),)),
+        )
+        for event in malformed_snapshots:
+            with self.subTest(event=event):
+                result = engine().apply(event, as_of=at(1))
+                self.assertEqual(result.fault, BookFault.INVALID_LEVEL)
+                self.assertFalse(result.usable)
+        malformed_deltas = (
+            replace(delta(seq=102, second=2), changes=()),
+            replace(delta(seq=102, second=2), changes=list(delta().changes)),
+            replace(delta(seq=102, second=2), changes=(("bid", "10.00", "1"),)),
+            replace(delta(seq=102, second=2), changes=(
+                LevelChange("bid", Decimal("10.00"), Decimal("1")),
+            )),
+        )
+        for event in malformed_deltas:
+            with self.subTest(event=event):
+                book, _ = ready()
+                result = book.apply(event, as_of=at(3))
+                self.assertEqual(result.fault, BookFault.INVALID_LEVEL)
+                self.assertEqual((result.bids, result.asks), ((), ()))
+        for event in ({"sequence": 102}, delta(seq=True, second=2),
+                      delta(seq=-1, second=2), delta(seq=1 << 63, second=2)):
+            with self.subTest(event=event):
+                book, _ = ready()
+                result = book.apply(event, as_of=at(3))
+                self.assertEqual(result.fault, BookFault.MALFORMED_EVENT)
+                self.assertFalse(result.usable)
+
+    def test_invalid_policy_and_initial_epoch_rejected(self):
+        for change in (
+            {"max_observation_delay": timedelta(0)},
+            {"max_source_age": timedelta(days=2)},
+            {"max_source_age": 5},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replace(POLICY, **change)
+        with self.assertRaises(TypeError):
+            BookRecovery(INSTRUMENT, None, epoch=1, started_at=T0)
+        for epoch in (0, True, -1, 1 << 63):
+            with self.subTest(epoch=epoch), self.assertRaises(ValueError):
+                BookRecovery(INSTRUMENT, POLICY, epoch=epoch, started_at=T0)
+
+    def test_reconnect_with_regressed_clock_does_not_advance_epoch(self):
+        book, _ = ready()
+        refused = book.reconnect(epoch=2, as_of=at(1))
+        self.assertEqual(refused.fault, BookFault.CLOCK_REGRESSION)
+        self.assertEqual(refused.epoch, 1)
+        self.assertEqual(refused.assessed_at, at(2))
+        self.assertFalse(refused.usable)
+        recovered = book.reconnect(epoch=2, as_of=at(3))
+        self.assertEqual(recovered.status, BookStatus.WAITING_SNAPSHOT)
+        self.assertEqual(recovered.epoch, 2)
