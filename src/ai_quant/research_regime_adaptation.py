@@ -28,6 +28,7 @@ from ai_quant.strategy_contract import StrategySpec
 _SHA = re.compile(r"[0-9a-f]{64}")
 _REGION = re.compile(r"[A-Z]{2}")
 _MAX_SUPPORT = 4096
+_MAX_REGIME_BARS = 100_000
 
 
 def _digest(value: str) -> None:
@@ -59,7 +60,9 @@ class AdaptationPlan:
 
     The strategy reference dataset is checked against the drift reference
     window at evaluation. Model identity is the exact declared drift model
-    hash, not independent model-registry or rights qualification.
+    hash, not independent model-registry or rights qualification. The exact
+    bar interval is fixed before current observations; a different aggregation
+    requires its own independently predeclared plan, not a new receipt pin.
     """
 
     region: str
@@ -70,6 +73,7 @@ class AdaptationPlan:
     compatible_regimes: frozenset[Regime]
     min_mature_support: int
     registered_at: datetime
+    bar_interval: timedelta
 
     def __post_init__(self) -> None:
         if (type(self.strategy) is not StrategySpec or type(self.drift_plan) is not DriftPlan
@@ -91,6 +95,13 @@ class AdaptationPlan:
         if (type(self.min_mature_support) is not int or
                 not self.drift_plan.min_mature_support <= self.min_mature_support <= _MAX_SUPPORT):
             raise ValueError("Adaptation mature support cannot relax the drift requirement")
+        if type(self.bar_interval) is not timedelta or not (
+            timedelta(0) < self.bar_interval <= timedelta(days=31)
+        ):
+            raise ValueError("Explicit positive bounded regime bar interval required")
+        duration = self.drift_plan.current_end - self.drift_plan.current_start
+        if duration % self.bar_interval or duration // self.bar_interval > _MAX_REGIME_BARS:
+            raise ValueError("Current window must contain a bounded number of complete regime bars")
         registered = utc_time(self.registered_at)
         if not (self.drift_plan.registered_at <= registered < self.drift_plan.current_start
                 and self.strategy.registered_at <= registered < self.strategy.expires_at):
@@ -100,12 +111,13 @@ class AdaptationPlan:
     @property
     def sha256(self) -> str:
         return canonical_hash({
-            "schema":"synthetic-adaptation-plan-v1","region":self.region,
+            "schema":"synthetic-adaptation-plan-v2","region":self.region,
             "strategy_sha256":self.strategy.sha256,"drift_plan_sha256":self.drift_plan.sha256,
             "indicator_config_sha256":self.indicator_config.sha256,
             "regime_config_sha256":self.regime_config.sha256,
             "compatible_regimes":sorted(label.value for label in self.compatible_regimes),
             "min_mature_support":self.min_mature_support,"registered_at":self.registered_at,
+            "bar_interval_us":self.bar_interval//timedelta(microseconds=1),
         })
 
 
@@ -237,6 +249,7 @@ def route_adaptation(*, plan: AdaptationPlan, reference: DriftWindow, current: D
 
     if (type(series) is not BarSeries or type(replay) is not TradeReplay
             or (series.stream,series.start,series.end)!=(drift_plan.stream,current.start,current.end)
+            or type(series.interval) is not timedelta or series.interval != plan.bar_interval
             or series.as_of > current.cutoff or replay.stream != drift_plan.stream):
         reasons.append(AdaptationReason.REGIME_UNQUALIFIED)
     else:

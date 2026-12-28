@@ -44,7 +44,7 @@ def fixture(closes=(10,12,14,16,18), outcomes=(True,False,True,False),
     strategy=replace(SPEC,scope=drift.scope,venue="fixture-"+STREAM.venue,base="TEST",
                      dataset_sha256=reference.dataset_sha256)
     plan=AdaptationPlan("AU",strategy,drift,CONFIG,REGIME_CONFIG,
-        frozenset({Regime.TREND_UP}),3,T+timedelta(seconds=13))
+        frozenset({Regime.TREND_UP}),3,T+timedelta(seconds=13),bars.interval)
     return plan,reference,current,rights,bars,replay
 
 
@@ -202,3 +202,47 @@ class AdaptationTests(unittest.TestCase):
         self.assertNotEqual(independent.region,suspension.region)
         self.assertNotEqual(independent.sha256,suspension.sha256)
         self.assertIs(evaluate(affected,expected_drift_sha256="f"*64).status,AdaptationStatus.ABSTAIN)
+
+    def test_same_replay_different_bar_interval_cannot_change_predeclared_route(self):
+        from ai_quant.paper_bars import aggregate_bars
+
+        plan, reference, current, rights, bars, replay = fixture(closes=(10,10,20,10,20))
+        original = evaluate((plan,reference,current,rights,bars,replay))
+        self.assertIs(original.status, AdaptationStatus.ABSTAIN)
+        self.assertIs(original.regime, Regime.HIGH_VOLATILITY)
+        changed = aggregate_bars(replay, start=current.start, end=current.end,
+                                 interval=timedelta(seconds=5))
+        # The same verified records yield a compatible trend label when
+        # reaggregated after observation. Repinning this result must not repair
+        # an interval mismatch against the previously registered plan.
+        alternative = classify_regime(changed,replay,plan.indicator_config,
+                                      plan.regime_config,decision_at=current.cutoff)
+        self.assertIs(alternative.regime, Regime.TREND_UP)
+        result = evaluate((plan,reference,current,rights,changed,replay))
+        self.assertIs(result.status, AdaptationStatus.ABSTAIN)
+        self.assertIn(AdaptationReason.REGIME_UNQUALIFIED, result.reasons)
+
+    def test_interval_pin_and_exact_bounds(self):
+        plan, reference, current, rights, bars, replay = fixture()
+        from ai_quant.paper_bars import aggregate_bars
+
+        for invalid in (True, 10, timedelta(0), timedelta(microseconds=-1),
+                        timedelta(days=32), timedelta(seconds=7),
+                        timedelta(microseconds=1)):
+            with self.subTest(interval=invalid), self.assertRaises(ValueError):
+                replace(plan, bar_interval=invalid)
+        # 50 seconds / 500 microseconds = the exact maximum 100000 bars.
+        boundary = replace(plan, bar_interval=timedelta(microseconds=500))
+        self.assertNotEqual(boundary.sha256, plan.sha256)
+        with self.assertRaises(ValueError):
+            # Exact divisor below the supported count boundary.
+            replace(plan, bar_interval=timedelta(microseconds=400))
+        new_plan = replace(plan, bar_interval=timedelta(seconds=5))
+        self.assertNotEqual(new_plan.sha256, plan.sha256)
+        matching = aggregate_bars(replay, start=current.start, end=current.end,
+                                  interval=new_plan.bar_interval)
+        self.assertIs(evaluate((new_plan,reference,current,rights,matching,replay),
+                               expected_plan_sha256=plan.sha256).status,
+                      AdaptationStatus.ABSTAIN)
+        self.assertIs(evaluate((new_plan,reference,current,rights,matching,replay)).status,
+                      AdaptationStatus.RESEARCH_REVIEW)
