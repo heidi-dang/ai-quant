@@ -122,7 +122,8 @@ class CapabilityFixtureTests(unittest.TestCase):
                       for operation in VenueOperation)
         parsed = NormalizedVenueCapability("fixture-alpha", flags)
         self.assertTrue(parsed.supports(VenueOperation.FETCH_TRADES))
-        for malformed in (flags[:-1], flags + (flags[0],), list(flags)):
+        mistyped_flags = flags[:1] + ("not-an-operation-flag",) + flags[2:]
+        for malformed in (flags[:-1], flags + (flags[0],), list(flags), mistyped_flags):
             with self.subTest(malformed=malformed), self.assertRaises((ValueError, TypeError)):
                 NormalizedVenueCapability("fixture-alpha", malformed)
         with self.assertRaises((ValueError, TypeError)):
@@ -249,6 +250,7 @@ class SpotProductFixtureTests(unittest.TestCase):
             {"tick_size": D("0.001")}, {"lot_size": D("0.0000001")},
             {"min_quantity": D("0.0011")}, {"max_quantity": D("0.0001")},
             {"min_notional_aud": D("0")}, {"fees": (5, 15)},
+            {"product": "spot"},
         ):
             values = dict(venue="fixture-alpha", base="SYN", quote="AUD",
                           product=product, price_precision=2, quantity_precision=6,
@@ -297,6 +299,51 @@ class SpotProductFixtureTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             parsed = parse_instrument_fixture(instrument_wire())
             parsed.reason = AdapterReason.UNKNOWN_PRODUCT
+
+    def test_malformed_identity_decimal_and_product_metadata_is_disabled(self):
+        cases = (
+            (instrument_wire(base=""), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(base="bad asset"), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(quote="USD"), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(product=None), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(settlement=None), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(product="swap"), AdapterReason.UNSUPPORTED_PRODUCT),
+            (instrument_wire(base=1), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(quote=None), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(tick_size="0"), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(tick_size="NaN"), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(lot_size="Infinity"), AdapterReason.SCHEMA_MISMATCH),
+            (instrument_wire(min_quantity="1.001", max_quantity="1.000"),
+             AdapterReason.SCHEMA_MISMATCH),
+        )
+        for raw, reason in cases:
+            with self.subTest(raw=raw):
+                parsed = parse_instrument_fixture(raw)
+                self.assertIs(parsed.status, FixtureInstrumentStatus.DISABLED)
+                self.assertIs(parsed.reason, reason)
+                self.assertIsNone(parsed.instrument)
+
+    def test_price_quantity_validation_uses_exact_tick_lot_and_notional_boundaries(self):
+        instrument = parse_instrument_fixture(instrument_wire()).instrument
+
+        instrument.validate_price_quantity(D("10000.00"), D("0.001"))
+        with self.assertRaises(ValueError):
+            instrument.validate_price_quantity(D("10000.005"), D("0.001"))
+        with self.assertRaises(ValueError):
+            instrument.validate_price_quantity(D("10000.00"), D("0.0011"))
+        with self.assertRaises(ValueError):
+            instrument.validate_price_quantity(D("10000.00"), D("100.001"))
+        for price, quantity in (
+            (D("0"), D("0.001")),
+            (D("100.00"), D("0")),
+            (100.0, D("0.001")),
+        ):
+            with self.subTest(price=price, quantity=quantity):
+                with self.assertRaises((ValueError, TypeError)):
+                    instrument.validate_price_quantity(price, quantity)
+
+        with self.assertRaises(ValueError):
+            instrument.validate_price_quantity(D("9999.99"), D("0.001"))
 
 
 class OperationContractTests(unittest.TestCase):
@@ -377,9 +424,24 @@ class OperationContractTests(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError)):
                     NormalizedVenueAdapterContract(
                         capability, bad_instruments, bad_disabled)
+        with self.assertRaises((ValueError, TypeError)):
+            NormalizedVenueAdapterContract("not-a-capability", (), ())
+        with self.assertRaises((ValueError, TypeError)):
+            NormalizedVenueAdapterContract(capability, ["not-a-tuple"], ())
+        with self.assertRaises((ValueError, TypeError)):
+            NormalizedVenueAdapterContract(capability, ("not-an-instrument",), ())
+        self.assertIsNone(golden.instrument(["SYN/AUD"]))
         wrong_venue_valid = parse_instrument_fixture(wrong_venue).instrument
         with self.assertRaises(ValueError):
             NormalizedVenueAdapterContract(capability, (wrong_venue_valid,), ())
+        with self.assertRaises((ValueError, TypeError)):
+            DisabledInstrument("fixture-alpha", None, "AUD",
+                              AdapterReason.SCHEMA_MISMATCH)
+        self.assertIsNone(DisabledInstrument(
+            "fixture-alpha", None, None, AdapterReason.SCHEMA_MISMATCH).symbol)
+        with self.assertRaises((ValueError, TypeError)):
+            DisabledInstrument("fixture-alpha", "SYN", "AUD",
+                              AdapterReason.SUPPORTED)
         with self.assertRaises((ValueError, TypeError)):
             OperationDecision(True, AdapterReason.UNSUPPORTED_OPERATION, "fixture-alpha",
                               VenueOperation.FETCH_TICKER, "SYN/AUD")
@@ -389,12 +451,32 @@ class OperationContractTests(unittest.TestCase):
         with self.assertRaises((ValueError, TypeError)):
             OperationDecision(False, "unknown", "fixture-alpha",
                               VenueOperation.FETCH_TICKER, "SYN/AUD")
+        for invalid_decision in (
+            (1, AdapterReason.SUPPORTED, "fixture-alpha",
+             VenueOperation.FETCH_TICKER, "SYN/AUD"),
+            (False, AdapterReason.UNKNOWN_OPERATION, "venue-alpha", None, None),
+            (False, AdapterReason.UNKNOWN_OPERATION, "fixture-alpha",
+             "fetch_ticker", None),
+            (False, AdapterReason.UNKNOWN_OPERATION, "fixture-alpha", None, 1),
+            (True, AdapterReason.SUPPORTED, "fixture-alpha", None, None),
+        ):
+            with self.subTest(invalid_decision=invalid_decision):
+                with self.assertRaises((ValueError, TypeError)):
+                    OperationDecision(*invalid_decision)
         with self.assertRaises((ValueError, TypeError)):
             InstrumentParseResult(FixtureInstrumentStatus.ENABLED,
                                   AdapterReason.UNKNOWN_PRODUCT, None)
         with self.assertRaises((ValueError, TypeError)):
             InstrumentParseResult(FixtureInstrumentStatus.DISABLED,
                                   AdapterReason.SCHEMA_MISMATCH, valid)
+        for invalid_result in (
+            ("enabled", AdapterReason.SUPPORTED, valid),
+            (FixtureInstrumentStatus.DISABLED, "schema_mismatch", None),
+            (FixtureInstrumentStatus.DISABLED, AdapterReason.SCHEMA_MISMATCH, "invalid"),
+        ):
+            with self.subTest(invalid_result=invalid_result):
+                with self.assertRaises((ValueError, TypeError)):
+                    InstrumentParseResult(*invalid_result)
         with self.assertRaises((ValueError, TypeError)):
             DisabledInstrument("fixture-alpha", "SYN", "AUD", "schema_mismatch")
         with self.assertRaises((ValueError, TypeError)):
@@ -403,6 +485,9 @@ class OperationContractTests(unittest.TestCase):
         with self.assertRaises((ValueError, TypeError)):
             DisabledInstrument("fixture-alpha", 1, "AUD",
                                AdapterReason.SCHEMA_MISMATCH)
+        identityless = contract(instruments=(None,)).disabled
+        self.assertEqual(len(identityless), 1)
+        self.assertIsNone(identityless[0].symbol)
 
     def test_golden_fixture_mixed_capabilities_and_unknown_venue_are_denied(self):
         alpha = contract()
@@ -422,6 +507,26 @@ class OperationContractTests(unittest.TestCase):
         self.assertTrue(beta.admit(VenueOperation.FETCH_CANDLES, "ALT/AUD").allowed)
         self.assertTrue(alpha.admit(VenueOperation.LOAD_MARKETS).allowed)
         self.assertFalse(beta.admit(VenueOperation.FETCH_TICKER, "SYN/AUD").allowed)
+
+    def test_declared_unsupported_fixture_operations_deny_registered_instrument(self):
+        denied_operations = (
+            VenueOperation.FETCH_TICKER,
+            VenueOperation.FETCH_ORDER_BOOK,
+            VenueOperation.FETCH_TRADES,
+            VenueOperation.FETCH_CANDLES,
+        )
+        capability = capability_wire(**{
+            operation.value: "unsupported" for operation in denied_operations
+        })
+        golden = contract(capability=capability)
+
+        for operation in denied_operations:
+            with self.subTest(operation=operation):
+                decision = golden.admit(operation, "SYN/AUD")
+                self.assertFalse(decision.allowed)
+                self.assertIs(decision.reason, AdapterReason.UNSUPPORTED_OPERATION)
+                self.assertIs(decision.operation, operation)
+                self.assertEqual(decision.symbol, "SYN/AUD")
 
 
 if __name__ == "__main__":
