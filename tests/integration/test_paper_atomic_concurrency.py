@@ -8,6 +8,7 @@ predicts state from the chosen order; replays are checked but never counted as
 cases. This is a bounded local PAPER fixture, not a live/system qualification.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -30,11 +31,13 @@ from ai_quant.paper_workflow import FixtureRequest, candidate_intent_wire
 D = Decimal
 ROOT = os.environ.get("AI_QUANT_G11_ROOT")
 ADMIT = "SELECT paper_ledger.consume_bound_authorization(%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+ADMIT_RECONCILED = "SELECT paper_ledger.consume_reconciled_authorization(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
 REVOKE = "SELECT paper_ledger.revoke_mandate(%s,%s,%s,%s)"
 OWNER = "paper_fixture"
 ADMIN = "paper_g11_admin"
 AUTHORIZER = "paper_g11_authorizer"
 ADMITTER = "paper_g11_admitter"
+RECONCILER = "paper_g11_reconciler"
 BASE_DIGEST = "d" * 64
 
 
@@ -117,7 +120,10 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
         if not 1 <= cls.case_count <= 100000 or not 1 <= cls.lanes <= 12:
             raise ValueError("Bounded fixture count/lanes required")
         cls.output_lock = Lock()
-        cls.strict_snapshot = "0008_" in (cls.root/"migration-hashes.txt").read_text()
+        migrations = (cls.root/"migration-hashes.txt").read_text()
+        cls.strict_snapshot = "0008_" in migrations
+        cls.reconciled_admission = "0012_" in migrations
+        print(f"G11 reconciled admission mode: {cls.reconciled_admission}",flush=True)
         print(f"G11 strict locked snapshot mode: {cls.strict_snapshot}",flush=True)
 
     @classmethod
@@ -155,7 +161,7 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
             return exc.sqlstate or "no_sqlstate"
 
     @classmethod
-    def seed_case(cls, owner, admin, authorizer, case, name):
+    def seed_case(cls, owner, admin, authorizer, case, name, reconciler=None):
         scope = Scope(name,Environment.PAPER)
         with owner.transaction():
             owner.execute("INSERT INTO paper_ledger.sleeves(environment,sleeve_id,opening_cash_aud,capital_limit_aud) "
@@ -192,14 +198,33 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
                 if granted is not True:
                     raise AssertionError("Expected new fixture grant")
                 grants[op]=(auth,order,digest,D(amount),wire.decode("utf-8"))
+        if cls.reconciled_admission:
+            if reconciler is None:
+                raise AssertionError("Missing independently scoped reconciliation connection")
+            revision,state_json,state_digest,complete = reconciler.execute(
+                "SELECT state_revision,state_json,state_digest,complete "
+                "FROM paper_ledger.read_risk_state('paper',%s)", (name,)).fetchone()
+            if complete is not True:
+                raise AssertionError("Fresh synthetic scope failed reconciliation")
+            observed, = reconciler.execute("SELECT clock_timestamp()").fetchone()
+            evidence_digest = hashlib.sha256(f"g11-reconciliation:{name}:{state_digest}".encode()).hexdigest()
+            created, = reconciler.execute(
+                "SELECT paper_ledger.record_risk_snapshot('paper',%s,'g11-snapshot',1,%s,%s,%s,%s,%s,%s,false,0)",
+                (name,revision,observed,observed+timedelta(seconds=45),state_json,state_digest,evidence_digest)).fetchone()
+            if created is not True:
+                raise AssertionError("Expected fresh reconciliation receipt")
+            snapshot_digest, = reconciler.execute(
+                "SELECT snapshot_digest FROM paper_ledger.risk_snapshots WHERE sleeve_id=%s AND snapshot_id='g11-snapshot'",
+                (name,)).fetchone()
+            grants = {op: (*values,"g11-snapshot",1,revision,snapshot_digest) for op,values in grants.items()}
         return grants
 
     @classmethod
     def params_for(cls,name,grants,op):
         if op=="R":
             return REVOKE,("paper",name,1,1)
-        auth,order,digest,amount,wire=grants[op]
-        return ADMIT,("paper",name,auth,order,digest,1,1,amount,wire)
+        auth,order,digest,amount,wire,*snapshot=grants[op]
+        return (ADMIT_RECONCILED if cls.reconciled_admission else ADMIT),("paper",name,auth,order,digest,1,1,amount,wire,*snapshot)
 
     @classmethod
     def verify_state(cls,owner,name,case,grants,accepted,reserved):
@@ -214,7 +239,7 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
         expected_reservations=[("initial-encumbrance",BASE_DIGEST,D(case.baseline))] if case.baseline else []
         expected_receipts=[]
         for op in accepted:
-            auth,order,digest,amount,_=grants[op]
+            auth,order,digest,amount,*_=grants[op]
             expected_reservations.append((order,digest,amount))
             expected_receipts.append((auth,order,digest,1,1,amount))
         reservations=owner.execute(
@@ -225,6 +250,14 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
             "FROM paper_ledger.authorization_receipts WHERE sleeve_id=%s ORDER BY authorization_id",(name,)).fetchall()
         if reservations!=sorted(expected_reservations) or receipts!=sorted(expected_receipts):
             raise AssertionError(f"Immutable reservation/receipt oracle mismatch {name}")
+        if cls.reconciled_admission:
+            snapshot_bindings = owner.execute(
+                "SELECT authorization_id,reservation_id,snapshot_id,snapshot_version,snapshot_state_revision,snapshot_digest "
+                "FROM paper_ledger.reconciled_admission_receipts WHERE sleeve_id=%s ORDER BY authorization_id",
+                (name,)).fetchall()
+            expected_bindings = [(grants[op][0],grants[op][1],*grants[op][5:]) for op in accepted]
+            if snapshot_bindings != sorted(expected_bindings):
+                raise AssertionError("Independent reconciliation receipt mismatch")
         authority=owner.execute(
             "SELECT a.version,a.epoch,a.active,s.authority_revision FROM paper_ledger.authority_state a "
             "JOIN paper_ledger.sleeves s USING (environment,sleeve_id) WHERE a.sleeve_id=%s",(name,)).fetchone()
@@ -238,6 +271,7 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
         with cls.connect(OWNER,f"g11-owner-{lane}") as owner, \
                 cls.connect(ADMIN,f"g11-admin-{lane}") as admin, \
                 cls.connect(AUTHORIZER,f"g11-authorizer-{lane}") as authorizer, \
+                (cls.connect(RECONCILER,f"g11-reconciler-{lane}") if cls.reconciled_admission else nullcontext()) as reconciler, \
                 cls.connect(ADMITTER,f"g11-admit-a-{lane}") as admit_a, \
                 cls.connect(ADMITTER,f"g11-admit-b-{lane}") as admit_b, \
                 ThreadPoolExecutor(max_workers=1) as executor, \
@@ -245,7 +279,7 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
             conns={"A":admit_a,"B":admit_b,"R":admin}
             for case in cases:
                 name=f"g11-{cls.seed:x}-{case.index:06d}"
-                grants=cls.seed_case(owner,admin,authorizer,case,name)
+                grants=cls.seed_case(owner,admin,authorizer,case,name,reconciler)
                 expected,accepted,reserved=oracle(case)
                 first,second,third=case.schedule
                 one,two=conns[first],conns[second]
@@ -322,16 +356,18 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
         with self.connect(OWNER,"isolation-owner") as owner, \
                 self.connect(ADMIN,"isolation-admin") as admin, \
                 self.connect(AUTHORIZER,"isolation-authorizer") as authorizer, \
+                (self.connect(RECONCILER,"isolation-reconciler") if self.reconciled_admission else nullcontext()) as reconciler, \
                 self.connect(ADMITTER,"isolation-admitter") as admitter:
             for level,suffix in (("REPEATABLE READ","rr"),("SERIALIZABLE","serializable")):
                 name=f"isolation-{suffix}"
                 case=Case(0,1000,1000,50,30,30,("R","A","B"),self.strict_snapshot)
-                grants=self.seed_case(owner,admin,authorizer,case,name)
+                grants=self.seed_case(owner,admin,authorizer,case,name,reconciler)
                 admitter.execute(f"BEGIN ISOLATION LEVEL {level}")
                 try:
                     observed_level,=admitter.execute("SHOW transaction_isolation").fetchone()
                     self.assertEqual(observed_level,level.lower())
-                    admitter.execute("SELECT count(*) FROM paper_ledger.authorization_receipts").fetchone()
+                    admitter.execute("SELECT count(*) FROM paper_ledger.reconciled_admission_receipts"
+                        if self.reconciled_admission else "SELECT count(*) FROM paper_ledger.authorization_receipts").fetchone()
                     self.assertEqual(admin.execute(REVOKE,("paper",name,1,1)).fetchone(),(True,))
                     statement,params=self.params_for(name,grants,"A")
                     with self.assertRaises(self.pg.Error) as caught:
@@ -380,5 +416,7 @@ class PaperAtomicConcurrencyTests(unittest.TestCase):
                  "strict_snapshot_mode":self.strict_snapshot,
                  "case_evidence_sha256":{p.name:hashlib.sha256(p.read_bytes()).hexdigest()
                                           for p in sorted(self.root.glob("cases-lane-*.jsonl"))}}
+        if self.reconciled_admission:
+            summary["reconciled_admission_mode"]=True
         (self.root/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n")
         print(json.dumps(summary,sort_keys=True),flush=True)

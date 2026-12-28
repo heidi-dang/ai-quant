@@ -61,8 +61,16 @@ CREATE ROLE paper_g11_authorizer LOGIN INHERIT NOSUPERUSER NOCREATEROLE NOCREATE
 CREATE ROLE paper_g11_admitter LOGIN INHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
 GRANT ai_quant_paper_mandate_admin TO paper_g11_admin WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
 GRANT ai_quant_paper_authorizer TO paper_g11_authorizer WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
-GRANT ai_quant_paper_admitter TO paper_g11_admitter WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
 SQL
+if grep -q "0012_" "$root/migration-hashes.txt"; then
+    "${query[@]}" <<'SQL' >>"$root/migration.log"
+CREATE ROLE paper_g11_reconciler LOGIN INHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
+GRANT ai_quant_paper_reconciler TO paper_g11_reconciler WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+GRANT ai_quant_paper_reconciled_admitter TO paper_g11_admitter WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+SQL
+else
+    "${query[@]}" -c "GRANT ai_quant_paper_admitter TO paper_g11_admitter WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;" >>"$root/migration.log"
+fi
 cd "$repo"
 "${clean[@]}" "PSYCOPG_IMPL=python" "PYTHONPATH=$repo/src" \
     "AI_QUANT_G11_ROOT=$root" "AI_QUANT_G11_CASES=$cases" "AI_QUANT_G11_SEED=$seed" "AI_QUANT_G11_LANES=$lanes" \
