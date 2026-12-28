@@ -2,8 +2,8 @@
 
 This workflow is limited to disposable local paper fixtures. The simulation
 caller provides historical evidence, not an authenticated market feed, and
-the database records reservations and terminal settlement rather than every
-intermediate fill. There is no order dispatch.
+the current database can record reservations, immutable events and terminal
+settlement. There is no order dispatch.
 """
 
 from dataclasses import dataclass
@@ -115,7 +115,18 @@ def settle_fixture(store: PaperPostgresFixtureStore, request: FixtureRequest,
         "replay_hash": receipt.replay_hash,
         "settlement_event_id": receipt.settlement_event_id,
     })
-    created = store.settle(receipt.scope, receipt.order_id, admission.intent_digest,
-                          receipt.reservation_aud, receipt.settlement_event_id, evidence_digest,
-                          receipt.terminal_status, receipt.spend_aud, receipt.fee_aud)
+    # Once a durable inbox exists, supplied evidence cannot replace it. Hold
+    # the same scope lock across comparison and settlement to exclude a racing
+    # append. Legacy in-memory replay is only possible for an empty inbox.
+    with store.lock_reservation(receipt.scope, receipt.order_id, admission.intent_digest,
+                                receipt.reservation_aud):
+        records = store.read_events(receipt.scope, receipt.order_id)
+        if records:
+            recorded = replay_order(admission.intent, (record.to_pair() for record in records),
+                                    instrument=request.instrument)
+            if recorded.settlement != receipt:
+                raise ValueError("Settlement does not match the complete durable event inbox")
+        created = store.settle(receipt.scope, receipt.order_id, admission.intent_digest,
+                               receipt.reservation_aud, receipt.settlement_event_id, evidence_digest,
+                               receipt.terminal_status, receipt.spend_aud, receipt.fee_aud)
     return SettlementResult(receipt, evidence_digest, created)

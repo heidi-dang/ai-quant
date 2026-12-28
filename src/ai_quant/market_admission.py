@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ai_quant.contracts import canonical_hash
+from ai_quant.domain import utc_time
 from ai_quant.kraken_public import KrakenSpotMapping, KrakenTradePage, normalize_trade_page
 from ai_quant.source_policy import (
     DataPurpose, MarketProduct, RightsRecord, RightsRequest, SourceDecision, SourceOrigin,
@@ -24,7 +25,8 @@ class AdmittedFixturePage:
 
 
 def admit_kraken_fixture(payload: dict, *, mapping: KrakenSpotMapping, fixture_id: str,
-                         observed_at: datetime, as_of: datetime, max_source_age: timedelta,
+                         observed_at: datetime, as_of: datetime, checked_at: datetime,
+                         max_source_age: timedelta,
                          rights_request: RightsRequest, current_rights: RightsRecord | None
                          ) -> AdmittedFixturePage:
     """Deny external or mismatched purposes before normalizing any input."""
@@ -37,7 +39,12 @@ def admit_kraken_fixture(payload: dict, *, mapping: KrakenSpotMapping, fixture_i
             or type(fixture_id) is not str or scope.source_id != "fixture-" + fixture_id
             or rights_request.purpose is not DataPurpose.INTERNAL_RESEARCH):
         raise ValueError("Fixture does not match the requested internal research rights")
-    decision = evaluate_source_rights(rights_request, current_rights, checked_at=as_of)
+    # Historical market cutoffs are not current permission checks. The caller
+    # must supply an independently controlled current rights record and clock.
+    as_of, checked_at = utc_time(as_of), utc_time(checked_at)
+    if checked_at < as_of:
+        raise ValueError("Rights check cannot precede market observation cutoff")
+    decision = evaluate_source_rights(rights_request, current_rights, checked_at=checked_at)
     if not decision.allowed:
         raise ValueError("Synthetic fixture rights were not verified")
     page = normalize_trade_page(payload, mapping=mapping, fixture_id=fixture_id,
