@@ -58,7 +58,7 @@ sha256sum "$root"/wheels/*.whl | tee "$root/wheel-hashes.txt"
 started=1
 "${clean[@]}" "PSYCOPG_IMPL=python" "$venv" -I "$repo/scripts/smoke_paper_driver.py" "$root/socket" 2>&1 | tee "$root/smoke.log"
 "${clean[@]}" "PSYCOPG_IMPL=python" "AI_QUANT_DRIVER_TEST_ROOT=$root" "PYTHONPATH=$repo/src" \
-    "$venv" -m unittest tests.integration.test_paper_workflow tests.integration.test_paper_authorized tests.test_sprint05_adversarial.Sprint05AuthorizedDriverTests tests.test_sprint06_adversarial.Sprint06BoundSQLTests -v 2>&1 | tee "$root/workflow.log"
+    "$venv" -m unittest tests.integration.test_paper_workflow tests.integration.test_paper_authorized tests.test_sprint05_adversarial.Sprint05AuthorizedDriverTests tests.test_sprint06_adversarial.Sprint06BoundSQLTests tests.test_paper_store_edges -v 2>&1 | tee "$root/workflow.log"
 
 # The reconciled-admission fixture requires a separate private cluster because
 # both authority fixtures deliberately use the same fixed database name.
