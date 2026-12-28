@@ -7,6 +7,10 @@ import unittest
 
 from ai_quant.research_resource_budget import (
     AdmissionCall,
+    AdmissionDecision,
+    Allocation,
+    QueuedWork,
+    ReleaseDecision,
     AdmissionOutcome,
     AdmissionReason,
     ReleaseCall,
@@ -457,3 +461,55 @@ class ResearchResourceBudgetTests(unittest.TestCase):
         self.assertNotEqual(changed.digest, receipt.digest)
         with self.assertRaises(ValueError):
             replay_resource_budget(fixed, (AdmissionCall(0, request("fixture-job-1")), "bad"))
+
+
+class ResourceBudgetAdditionalEdges(unittest.TestCase):
+    def test_typed_allocation_and_queue_records(self):
+        job = request("fixture-job")
+        for invalid in ({"job_quota": None}, {"sleeve_quota": None}):
+            with self.assertRaisesRegex(ValueError, "Explicit job and sleeve quotas"):
+                policy(**invalid)
+        with self.assertRaisesRegex(ValueError, "immutable resource request"):
+            Allocation("job", 0, 1)
+        with self.assertRaisesRegex(ValueError, "expiry must follow admission"):
+            Allocation(job, 5, 5)
+        self.assertEqual(Allocation(job, 5, 6).expires_at_ms, 6)
+        with self.assertRaisesRegex(ValueError, "immutable queued request"):
+            QueuedWork("job", 0, 1)
+        self.assertEqual(QueuedWork(job, 0, 1).request, job)
+
+    def test_typed_decisions_cannot_report_malformed_activated_jobs(self):
+        for outcome, reason in (("admitted", AdmissionReason.ADMITTED),
+                                (AdmissionOutcome.ADMITTED, "admitted")):
+            with self.assertRaisesRegex(ValueError, "Explicit admission outcome and reason"):
+                AdmissionDecision(outcome, reason, "fixture-job")
+        for activated in (["fixture-job"], (1,)):
+            with self.assertRaisesRegex(ValueError, "immutable activated job tuple"):
+                AdmissionDecision(AdmissionOutcome.ADMITTED, AdmissionReason.ADMITTED,
+                                  "fixture-job", activated)
+            with self.assertRaisesRegex(ValueError, "immutable activated job tuple"):
+                ReleaseDecision("fixture-job", ReleaseOutcome.RELEASED, activated)
+        with self.assertRaisesRegex(ValueError, "Explicit release outcome"):
+            ReleaseDecision("fixture-job", "released")
+
+    def test_journal_limit_exactly_10000_calls_and_replay_rejects_extra(self):
+        budget = ResearchResourceBudget(policy())
+        initial = budget.snapshot()
+        self.assertIsNone(initial.as_of_ms)
+        self.assertEqual(initial.active, ())
+        # Unknown release is a legitimate bounded journal call with no resource
+        # effects; filling the exact limit does not allocate or launch any job.
+        call = ReleaseCall(0, "fixture-unknown")
+        for _ in range(10000):
+            self.assertEqual(budget.release(call.job_id, call.now_ms).outcome,
+                             ReleaseOutcome.UNKNOWN_JOB)
+        before = budget.snapshot()
+        with self.assertRaisesRegex(ValueError, "journal bound exceeded"):
+            budget.release(call.job_id, 0)
+        with self.assertRaisesRegex(ValueError, "journal bound exceeded"):
+            budget.admit(request("fixture-new"), 0)
+        self.assertEqual(budget.snapshot(), before)
+        with self.assertRaisesRegex(ValueError, "journal bound exceeded"):
+            replay_resource_budget(policy(), (call,) * 10001)
+        with self.assertRaisesRegex(ValueError, "Explicit immutable resource policy"):
+            replay_resource_budget(None, ())

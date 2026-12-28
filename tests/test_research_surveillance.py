@@ -332,5 +332,21 @@ class ResearchSurveillanceTests(unittest.TestCase):
                     observation=observation(target("synthetic-beta", "BTC/AUD")))
 
 
+class SurveillanceAdditionalEdges(unittest.TestCase):
+    def test_typed_instrument_observation_and_candidate_required(self):
+        for symbol in (None, "BTC-AUD", "btc/aud", "BTC/AUD/EXTRA"):
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(
+                    ValueError, "BASE/QUOTE surveillance instrument"):
+                target(instrument=symbol)
+        with self.assertRaisesRegex(ValueError, "synthetic surveillance target"):
+            BookObservation("target", NOW, NOW, 0, 0)
+        with self.assertRaisesRegex(ValueError, "typed synthetic book observation"):
+            candidate(obs="not-observation")
+        with self.assertRaisesRegex(ValueError, "synthetic surveillance candidate"):
+            assess_book("not-candidate", now=NOW, max_source_age=AGE)
+        with self.assertRaisesRegex(ValueError, "synthetic surveillance candidate"):
+            SurveillanceScheduler(policy()).schedule((candidate(), None), now=NOW)
+
+
 if __name__ == "__main__":
     unittest.main()

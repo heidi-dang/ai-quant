@@ -418,5 +418,45 @@ class ReviewTransitionTests(unittest.TestCase):
                 call()
 
 
+class ReviewAdditionalEdgeTests(unittest.TestCase):
+    def test_registry_count_boundary_before_lineage_processing(self):
+        record = make_record()
+        records = tuple(replace(record, review_id=f"review-{i}") for i in range(10001))
+        self.assertEqual(len(ReviewRegistry(records[:10000]).records), 10000)
+        with self.assertRaisesRegex(ValueError, "bounded record count"):
+            ReviewRegistry(records)
+
+    def test_typed_receipts_and_completed_result_cannot_be_detached(self):
+        record = make_record()
+        receipt = ReviewReceipt(record, T + timedelta(seconds=1))
+        with self.assertRaisesRegex(TypeError, "Validated human review"):
+            ReviewReceipt("record", T)
+        for args, diagnostic in (
+            ({"receipt": "receipt"}, "Validated review receipt"),
+            ({"newly_consumed": 1}, "Explicit review transition flags"),
+            ({"idempotent_replay": 0}, "Explicit review transition flags"),
+        ):
+            with self.subTest(args=args), self.assertRaisesRegex(TypeError, diagnostic):
+                ReviewResult(**args)
+        with self.assertRaisesRegex(ValueError, "completed transition"):
+            ReviewResult(receipt=receipt)
+        self.assertTrue(ReviewResult(receipt=receipt, newly_consumed=True).matched)
+
+    def test_receipt_ledger_requires_typed_chronological_lineage(self):
+        first, second = make_record(), make_record(review_id="review-second")
+        registry = ReviewRegistry((first, second))
+        earlier = ReviewReceipt(first, T + timedelta(seconds=1))
+        later = ReviewReceipt(second, T + timedelta(seconds=2))
+        checked = T + timedelta(seconds=3)
+        with self.assertRaisesRegex(TypeError, "Validated review registry"):
+            ReviewState("registry", checked)
+        with self.assertRaisesRegex(TypeError, "Validated review receipts"):
+            ReviewState(registry, checked, ("receipt",))
+        with self.assertRaisesRegex(ValueError, "chronological"):
+            ReviewState(registry, checked, (later, earlier))
+        self.assertEqual(ReviewState(registry, checked, (earlier, later)).receipts,
+                         (earlier, later))
+
+
 if __name__ == "__main__":
     unittest.main()
