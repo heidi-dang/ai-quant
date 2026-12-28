@@ -27,7 +27,10 @@ RESEARCH = (
     "strategy_contract", "research_depth_cost", "research_trial_control", "research_uncertainty",
     "paper_eligibility", "paper_degradation", "research_adapter_contract", "research_surveillance",
     "research_knowledge", "research_resource_budget", "research_schedule", "research_release_contract",
-    "research_mcp_fixture", "research_drift",
+    "research_mcp_fixture", "research_drift", "research_counterfactual", "research_optimizer",
+    "research_outcomes", "research_dossier", "research_independent_validation",
+    "research_regime_adaptation", "research_discovery", "research_market_view", "research_learning_view",
+    "research_acquisition_plan", "research_competition",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
@@ -37,7 +40,7 @@ AUTHORITY = (
     "paper_event_replay", "event_wire", "professional_rules", "paper_reconciled_admission",
     "research_job_store", "research_worker_fixture", "paper_breakers", "paper_review_record",
     "paper_opportunity_report", "paper_portfolio_report", "research_registry_store", "paper_stress",
-    "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing",
+    "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing", "paper_admin_view", "paper_signal_review",
 )
 STANDARD = {
     "bisect", "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",

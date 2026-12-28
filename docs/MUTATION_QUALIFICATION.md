@@ -64,3 +64,7 @@ requirements remain unchanged.
 ## Integrated Sprint 11 requalification
 
 All twelve reviewed mutations passed the intended-assertion checks again against source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e`. The original committed source remained unchanged. The private canonical receipt SHA-256 is `d5ccce6588ff94c95573ad2fccae06eb7b05a8f30c081cc9052ec8aa75dfa9de`. Rerun the same harness with this exact candidate to reproduce the matrix; elapsed time is an observation and may vary. This does not establish a global mutation score or qualify G20 in full.
+
+## Integrated Sprint 12 requalification
+
+The twelve curated mutations passed the intended-assertion checks against exact source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09`; the original source was unchanged. Private receipt SHA-256 `063e42bf8db774c3691a017882dc1deb8480f79fda50f5d4e7d69c7e11f12bc1`. The full mutation catalogue and invariant qualification remain open.
