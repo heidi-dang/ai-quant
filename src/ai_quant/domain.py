@@ -1,7 +1,7 @@
 """Exact, bounded domain values for the first paper-only milestone."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 import re
@@ -38,7 +38,7 @@ def exact_decimal(value: str) -> Decimal:
 def utc_time(value: datetime) -> datetime:
     if type(value) is not datetime or value.utcoffset() != timedelta(0):
         raise ValueError("An aware UTC timestamp is required")
-    return value
+    return value.replace(tzinfo=timezone.utc, fold=0)
 
 
 class Environment(Enum):
@@ -101,7 +101,7 @@ class FinancialSnapshot:
         for value in (self.equity_aud, self.available_cash_aud,
                       self.committed_capital_aud, self.open_planned_risk_aud):
             validate_decimal(value)
-        utc_time(self.observed_at)
+        object.__setattr__(self, "observed_at", utc_time(self.observed_at))
         if type(self.reconciled) is not bool or type(self.unknown_commitments) is not bool:
             raise TypeError("Reconciliation flags must be boolean")
 
@@ -130,6 +130,8 @@ class SpotProposal:
             raise TypeError("Invalid proposal scope")
         if type(self.symbol) is not str or _AUD_SPOT.fullmatch(self.symbol) is None:
             raise ValueError("Only AUD-quoted synthetic spot instruments are supported")
+        if self.symbol.split("/")[0] == "AUD":
+            raise ValueError("Base and quote must differ")
         for value in (self.quantity, self.entry_price_aud, self.stop_price_aud):
             validate_decimal(value, positive=True)
         validate_decimal(self.cost_buffer_aud)
@@ -140,7 +142,7 @@ class SpotProposal:
             raise ValueError("A long spot stop must be below the entry price")
         if self.cost_buffer_aud == 0:
             raise ValueError("An explicit positive cost buffer is required")
-        utc_time(self.observed_at)
-        utc_time(self.expires_at)
+        object.__setattr__(self, "observed_at", utc_time(self.observed_at))
+        object.__setattr__(self, "expires_at", utc_time(self.expires_at))
         if self.expires_at <= self.observed_at:
             raise ValueError("Proposal expiration must follow observation")
