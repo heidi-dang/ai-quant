@@ -2,8 +2,10 @@
 
 A projection boundary reproduces the split and supplies only mature training
 rows to the fitter. It does not expose validation or holdout values or compute
-their statistics. Caller pins are fixture assertions: no authenticated data
-custodian, process isolation, durable lock/burn, signing, promotion or venue
+their statistics. A separate training projection commitment binds exact frozen train membership,
+window and training content before fitting. The caller must retain its digest
+independently of the supplied training view. Caller pins are fixture assertions:
+no authenticated data custodian, process isolation, durable lock/burn, signing, promotion or venue
 operations exist here. In-sample improvement is not evidence of predictive
 performance. Independent review remains separate.
 """
@@ -102,6 +104,69 @@ class ChallengerPolicy:
             "min_bucket_samples":self.min_bucket_samples,"min_improvement":_ratio(self.min_improvement)})
 
 
+def _training_digest(feature_ids, target_id, window, rows):
+    return canonical_hash({"kind":"synthetic-training-content-v1",
+        "feature_ids":feature_ids,"target_id":target_id,
+        "window":[window.start,window.end],"rows":_rows_wire(rows)})
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingCommitment:
+    """Training-only projection precommitment, not a custodian signature.
+
+    Its independently retained digest covers exactly the reproduced training
+    window, membership and content. No validation or holdout rows are carried.
+    Constructed by the trusted fixture projection boundary before fitting;
+    replacing it and also reissuing its independent pin is outside this trust
+    model, not proof of independently governed training isolation.
+    """
+
+    scope: Scope
+    dataset_sha256: str
+    experiment_sha256: str
+    split_sha256: str
+    policy_sha256: str
+    feature_ids: tuple[str,...]
+    target_id: str
+    window: SplitWindow
+    qualified_at: datetime
+    train_ids: tuple[str,...]
+    training_sha256: str
+
+    def __post_init__(self):
+        if type(self.scope) is not Scope or self.scope.environment is not Environment.HISTORICAL:
+            raise ValueError("Historical synthetic training commitment required")
+        for pin in (self.dataset_sha256,self.experiment_sha256,self.split_sha256,
+                    self.policy_sha256,self.training_sha256):
+            _digest(pin)
+        if (type(self.feature_ids) is not tuple or not 0 < len(self.feature_ids) <= 64
+                or tuple(sorted(set(self.feature_ids))) != self.feature_ids):
+            raise ValueError("Explicit ordered committed feature schema required")
+        for key in self.feature_ids:
+            _identity(key)
+        _identity(self.target_id)
+        if type(self.window) is not SplitWindow:
+            raise TypeError("Explicit committed training window required")
+        object.__setattr__(self,"qualified_at",utc_time(self.qualified_at))
+        if self.qualified_at <= self.window.end:
+            raise ValueError("Committed training window must have matured")
+        if (type(self.train_ids) is not tuple or not 0 < len(self.train_ids) <= _MAX_ROWS
+                or len(set(self.train_ids)) != len(self.train_ids)):
+            raise ValueError("Explicit bounded unique committed training membership required")
+        for identity in self.train_ids:
+            _identity(identity)
+
+    @property
+    def sha256(self):
+        return canonical_hash({"kind":"synthetic-training-projection-commitment-v1",
+            "scope":{"sleeve":self.scope.sleeve,"environment":self.scope.environment.value},
+            "dataset_sha256":self.dataset_sha256,"experiment_sha256":self.experiment_sha256,
+            "split_sha256":self.split_sha256,"policy_sha256":self.policy_sha256,
+            "feature_ids":self.feature_ids,"target_id":self.target_id,
+            "window":[self.window.start,self.window.end],"qualified_at":self.qualified_at,
+            "train_ids":self.train_ids,"training_sha256":self.training_sha256})
+
+
 @dataclass(frozen=True, slots=True)
 class TrainingView:
     """No non-training observations, statistics or identifiers reach the fitter."""
@@ -116,6 +181,7 @@ class TrainingView:
     window: SplitWindow
     qualified_at: datetime
     rows: tuple[Observation,...]
+    commitment: TrainingCommitment
 
     def __post_init__(self):
         if type(self.scope) is not Scope or self.scope.environment is not Environment.HISTORICAL:
@@ -148,12 +214,21 @@ class TrainingView:
                 raise ValueError("Nontraining, overlapping, unavailable or mismatched row")
             seen.add(row.sample_id)
             previous = row.label.observed_at
+        commitment=self.commitment
+        if type(commitment) is not TrainingCommitment:
+            raise TypeError("Independent typed training projection commitment required")
+        if (commitment.scope != self.scope or commitment.dataset_sha256 != self.dataset_sha256
+                or commitment.experiment_sha256 != self.experiment_sha256
+                or commitment.split_sha256 != self.split_sha256 or commitment.policy_sha256 != self.policy_sha256
+                or commitment.feature_ids != self.feature_ids or commitment.target_id != self.target_id
+                or commitment.window != self.window or commitment.qualified_at != self.qualified_at
+                or commitment.train_ids != tuple(row.sample_id for row in self.rows)
+                or commitment.training_sha256 != self.training_sha256):
+            raise ValueError("Training rows, membership or window differ from committed projection")
 
     @property
     def training_sha256(self):
-        return canonical_hash({"kind":"synthetic-training-content-v1",
-            "feature_ids":self.feature_ids,"target_id":self.target_id,
-            "window":[self.window.start,self.window.end],"rows":_rows_wire(self.rows)})
+        return _training_digest(self.feature_ids,self.target_id,self.window,self.rows)
 
     @property
     def sha256(self):
@@ -161,7 +236,8 @@ class TrainingView:
             "scope":{"sleeve":self.scope.sleeve,"environment":self.scope.environment.value},
             "dataset_sha256":self.dataset_sha256,"experiment_sha256":self.experiment_sha256,
             "split_sha256":self.split_sha256,"policy_sha256":self.policy_sha256,
-            "qualified_at":self.qualified_at,"training_sha256":self.training_sha256})
+            "qualified_at":self.qualified_at,"training_sha256":self.training_sha256,
+            "commitment_sha256":self.commitment.sha256})
 
 
 def prepare_training_view(dataset, experiment, split, policy, *,
@@ -189,9 +265,12 @@ def prepare_training_view(dataset, experiment, split, policy, *,
     rows = tuple(row for row in dataset.observations if row.sample_id in members)
     if tuple(row.sample_id for row in rows) != split.train_ids:
         raise ValueError("Training membership projection mismatch")
+    commitment=TrainingCommitment(policy.scope,dataset.sha256,experiment.sha256,split.provenance_sha256,
+        policy.sha256,experiment.feature_ids,experiment.target_id,experiment.train,split.evaluated_at,
+        split.train_ids,_training_digest(experiment.feature_ids,experiment.target_id,experiment.train,rows))
     return TrainingView(policy.scope,dataset.sha256,experiment.sha256,split.provenance_sha256,
                         policy.sha256,experiment.feature_ids,experiment.target_id,
-                        experiment.train,split.evaluated_at,rows)
+                        experiment.train,split.evaluated_at,rows,commitment)
 
 
 class ChallengerStatus(Enum):
@@ -205,6 +284,7 @@ class ChallengerReceipt:
     failure_reason: str | None
     scope: Scope
     view_sha256: str
+    commitment_sha256: str
     dataset_sha256: str
     experiment_sha256: str
     split_sha256: str
@@ -243,7 +323,8 @@ class ChallengerReceipt:
         return canonical_hash({"kind":"synthetic-challenger-fit-receipt-v1",
             "status":self.status.value,"failure_reason":self.failure_reason,
             "scope":{"sleeve":self.scope.sleeve,"environment":self.scope.environment.value},
-            "view_sha256":self.view_sha256,"dataset_sha256":self.dataset_sha256,
+            "view_sha256":self.view_sha256,"commitment_sha256":self.commitment_sha256,
+            "dataset_sha256":self.dataset_sha256,
             "experiment_sha256":self.experiment_sha256,"split_sha256":self.split_sha256,
             "training_sha256":self.training_sha256,"code_sha256":self.code_sha256,
             "policy_sha256":self.policy_sha256,"fitted_at":self.fitted_at,
@@ -252,16 +333,22 @@ class ChallengerReceipt:
             "baseline_brier":_ratio(self.baseline_brier),"challenger_brier":_ratio(self.challenger_brier)})
 
 
-def fit_challenger(view, policy, *, expected_view_sha256, expected_policy_sha256,
-                   expected_code_sha256, fitted_at):
-    """Fit empirical prior and mean-split buckets from the training view alone."""
+def fit_challenger(view, policy, *, expected_view_sha256, expected_commitment_sha256,
+                   expected_policy_sha256, expected_code_sha256, fitted_at):
+    """Fit only the committed training view, using a separately retained pin.
+
+    expected_commitment_sha256 must originate at the previously verified
+    projection boundary, not be recomputed from a potentially substituted
+    view. Neither the commitment nor the fitter receives nontraining values.
+    """
     if type(view) is not TrainingView or type(policy) is not ChallengerPolicy:
         raise TypeError("Fitter accepts only an isolated typed training view and fixture policy")
-    for pin in (expected_view_sha256,expected_policy_sha256,expected_code_sha256):
+    for pin in (expected_view_sha256,expected_commitment_sha256,expected_policy_sha256,expected_code_sha256):
         _digest(pin)
     stamp = utc_time(fitted_at)
     code = trainer_code_sha256()
-    if (view.sha256 != expected_view_sha256 or policy.sha256 != expected_policy_sha256
+    if (view.sha256 != expected_view_sha256 or view.commitment.sha256 != expected_commitment_sha256
+            or policy.sha256 != expected_policy_sha256
             or view.policy_sha256 != policy.sha256 or view.scope != policy.scope
             or policy.feature_id not in view.feature_ids or code != expected_code_sha256
             or stamp <= view.qualified_at):
@@ -294,20 +381,21 @@ def fit_challenger(view, policy, *, expected_view_sha256, expected_policy_sha256
         if baseline_brier-score < policy.min_improvement:
             reason = "insufficient-in-sample-improvement"
     status = ChallengerStatus.TRAINING_IMPROVEMENT if reason is None else ChallengerStatus.FAILED
-    return ChallengerReceipt(status,reason,view.scope,view.sha256,view.dataset_sha256,
+    return ChallengerReceipt(status,reason,view.scope,view.sha256,view.commitment.sha256,view.dataset_sha256,
         view.experiment_sha256,view.split_sha256,view.training_sha256,code,policy.sha256,stamp,
         n,baseline,candidate,baseline_brier,score)
 
 
 def verify_challenger_receipt(receipt, view, policy, *, expected_receipt_sha256,
-                              expected_view_sha256, expected_policy_sha256, expected_code_sha256):
+                              expected_view_sha256, expected_commitment_sha256,
+                              expected_policy_sha256, expected_code_sha256):
     """Recompute exact fixture results; no external authority or holdout access."""
     _digest(expected_receipt_sha256)
     if type(receipt) is not ChallengerReceipt:
         return False
     try:
         expected = fit_challenger(view,policy,expected_view_sha256=expected_view_sha256,
-            expected_policy_sha256=expected_policy_sha256,expected_code_sha256=expected_code_sha256,
+            expected_commitment_sha256=expected_commitment_sha256,expected_policy_sha256=expected_policy_sha256,expected_code_sha256=expected_code_sha256,
             fitted_at=receipt.fitted_at)
         return (_same_receipt(expected,receipt) and expected.sha256 == expected_receipt_sha256)
     except (TypeError,ValueError):

@@ -9,7 +9,7 @@ import unittest
 
 from ai_quant.domain import Environment, Scope
 from ai_quant.research_challenger_fixture import (
-    ChallengerPolicy, ChallengerStatus, TrainingView, prepare_training_view,
+    ChallengerPolicy, ChallengerStatus, TrainingView, TrainingCommitment, prepare_training_view,
     fit_challenger, trainer_code_sha256, verify_challenger_receipt,
 )
 from tests import test_research_validation as rv
@@ -43,6 +43,7 @@ def fit(view=None, p=None, **changes):
     p=policy() if p is None else p
     view=prepare(p=p) if view is None else view
     args=dict(view=view,policy=p,expected_view_sha256=view.sha256,
+              expected_commitment_sha256=view.commitment.sha256,
               expected_policy_sha256=p.sha256,expected_code_sha256=trainer_code_sha256(),
               fitted_at=rv.at(43))
     return fit_challenger(**(args|changes))
@@ -96,6 +97,7 @@ class ChallengerFixtureTests(unittest.TestCase):
             fit(changed,p,expected_view_sha256=view.sha256)
         with self.assertRaises((ValueError,TypeError)):
             fit_challenger(data,p,expected_view_sha256=view.sha256,
+                expected_commitment_sha256=view.commitment.sha256,
                 expected_policy_sha256=p.sha256,expected_code_sha256=trainer_code_sha256(),
                 fitted_at=rv.at(43))
 
@@ -117,7 +119,7 @@ class ChallengerFixtureTests(unittest.TestCase):
 
     def test_maturity_and_pins(self):
         view=prepare()
-        for key in ("expected_view_sha256","expected_policy_sha256","expected_code_sha256"):
+        for key in ("expected_view_sha256","expected_commitment_sha256","expected_policy_sha256","expected_code_sha256"):
             with self.subTest(key=key),self.assertRaises(ValueError):
                 fit(view,**{key:"0"*64})
         for stamp in (rv.at(41),rv.at(42),rv.at(43).replace(tzinfo=None)):
@@ -136,6 +138,7 @@ class ChallengerFixtureTests(unittest.TestCase):
             return verify_challenger_receipt(value,view,p,**({
                 "expected_receipt_sha256":result.sha256,
                 "expected_view_sha256":view.sha256,
+                "expected_commitment_sha256":view.commitment.sha256,
                 "expected_policy_sha256":p.sha256,
                 "expected_code_sha256":trainer_code_sha256()}|changes))
         self.assertTrue(verify(replace(result)))
@@ -188,6 +191,89 @@ class ChallengerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(view,rows=(view.rows[0],late))
 
+
+# Regression: even a typed training-window replacement must not carry the
+# original split identity into a valid fit.
+class TrainingProjectionIntegrityTests(unittest.TestCase):
+    def test_rehashed_holdout_window_with_original_split_is_rejected(self):
+        data=material()
+        view=prepare(data)
+        held=tuple(row for row in data.observations if row.sample_id.startswith("hold-"))
+        with self.assertRaises(ValueError):
+            altered=replace(view,window=rv.plan(data).holdout,rows=held)
+            fit(altered)
+
+    def test_rehashed_commitment_and_view_conflict_with_independent_original_pin(self):
+        from ai_quant.contracts import canonical_hash
+        data=material()
+        original=prepare(data)
+        held=tuple(row for row in data.observations if row.sample_id.startswith("hold-"))
+        # A complete typed alternative can be constructed by someone with the
+        # holdout data, but its independent commitment is not the frozen one.
+        window=rv.plan(data).holdout
+        def fraction_wire(value):
+            ratio=Fraction(value)
+            return [str(ratio.numerator),str(ratio.denominator)]
+        wire=[[row.sample_id,row.decision_at,
+            [[f.feature_id,f.source_start,f.source_end,f.observed_at,fraction_wire(f.value),f.source_sha256]
+             for f in row.features],
+            [row.label.target_id,row.label.outcome_end,row.label.observed_at,row.label.target,row.label.source_sha256]]
+            for row in held]
+        content=canonical_hash({"kind":"synthetic-training-content-v1",
+            "feature_ids":original.feature_ids,"target_id":original.target_id,
+            "window":[window.start,window.end],"rows":wire})
+        forged_commitment=replace(original.commitment,window=window,train_ids=tuple(r.sample_id for r in held),
+                                  training_sha256=content)
+        forged_view=replace(original,window=window,rows=held,commitment=forged_commitment)
+        self.assertEqual(forged_view.split_sha256,original.split_sha256)
+        self.assertNotEqual(forged_commitment.sha256,original.commitment.sha256)
+        with self.assertRaises(ValueError):
+            fit(forged_view,expected_view_sha256=forged_view.sha256,
+                expected_commitment_sha256=original.commitment.sha256)
+        original_report=fit(original)
+        self.assertEqual(original_report.commitment_sha256,original.commitment.sha256)
+        self.assertFalse(verify_challenger_receipt(original_report,forged_view,policy(),
+            expected_receipt_sha256=original_report.sha256,expected_view_sha256=forged_view.sha256,
+            expected_commitment_sha256=original.commitment.sha256,expected_policy_sha256=policy().sha256,
+            expected_code_sha256=trainer_code_sha256()))
+
+    def test_projection_commitment_shape_and_independent_metadata(self):
+        view=prepare()
+        commitment=view.commitment
+        self.assertEqual(commitment.train_ids,("train-a","train-b"))
+        self.assertEqual(commitment.training_sha256,view.training_sha256)
+        self.assertNotIn("hold-a",repr(commitment))
+        self.assertFalse(hasattr(commitment,"rows"))
+        for changes in ({"scope":Scope("fixture",Environment.PAPER)},{"dataset_sha256":"bad"},
+                        {"feature_ids":("signal","signal")},{"window":None},
+                        {"qualified_at":commitment.window.end},{"train_ids":()},
+                        {"train_ids":("train-a","train-a")},{"train_ids":("bad id",)},
+                        {"training_sha256":"bad"}):
+            with self.subTest(changes=changes),self.assertRaises((TypeError,ValueError)):
+                replace(commitment,**changes)
+        for changes in ({"scope":Scope("fixture-other",Environment.HISTORICAL)},
+                        {"dataset_sha256":"0"*64},{"experiment_sha256":"0"*64},
+                        {"split_sha256":"0"*64},{"policy_sha256":"0"*64},
+                        {"feature_ids":("other",)},{"target_id":"other"},
+                        {"train_ids":("train-b","train-a")},{"training_sha256":"0"*64}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(view,commitment=replace(commitment,**changes))
+        with self.assertRaises(TypeError):
+            replace(view,commitment=None)
+        changed=replace(view.rows[0],label=replace(view.rows[0].label,target=not view.rows[0].label.target))
+        with self.assertRaises(ValueError):
+            replace(view,rows=(changed,*view.rows[1:]))
+
+    def test_new_holdout_values_change_commitment_but_not_model_bytes(self):
+        data=material()
+        changed=replace(data,observations=tuple(
+            replace(row,label=replace(row.label,target=not row.label.target))
+            if row.sample_id.startswith("hold-") else row for row in data.observations))
+        a,b=prepare(data),prepare(changed)
+        self.assertNotEqual(a.commitment.sha256,b.commitment.sha256)
+        self.assertEqual(a.commitment.training_sha256,b.commitment.training_sha256)
+        self.assertEqual(fit(a).baseline_artifact,fit(b).baseline_artifact)
+        self.assertEqual(fit(a).challenger_artifact,fit(b).challenger_artifact)
 
 
 if __name__ == "__main__":
