@@ -11,6 +11,8 @@ access, calibration, model promotion or authority is available in this module.
 Gross is a pre-cost reference-path result. Signed fee, execution shortfall and
 funding costs are distinct components (negative means rebate/improvement).
 Net is supplied independently and must equal gross minus those three amounts.
+Component and terminal evidence digests identify unique outcome-specific
+receipts within a journal, not reusable raw market/model/feature artifacts.
 Distinct component evidence identities prevent simple duplicate attribution;
 economic non-overlap and terminal reconciliation are asserted by the fixture
 caller and would require independent evidence in an authoritative system.
@@ -357,6 +359,8 @@ def replay_outcomes(scope: OutcomeScope, plans: Iterable[PinnedPlan],
     by_id = {}
     unique_plans = set()
     proposal_contexts = {}
+    proposal_digest_owners = {}
+    decision_digest_owners = {}
     scenario_ids = set()
     for index, pin in enumerate(plans):
         if index >= 2*_MAX_PLANS or type(pin) is not PinnedPlan:
@@ -379,13 +383,19 @@ def replay_outcomes(scope: OutcomeScope, plans: Iterable[PinnedPlan],
                    plan.feature_digest, plan.policy_digest, plan.proposal_digest, plan.decision_digest)
         if proposal_contexts.setdefault(plan.proposal_id, context) != context:
             raise ValueError("Counterfactual alternatives require the same decision-time context and horizon")
+        # A caller-assigned identity cannot rename an immutable causal pin.
+        # Counterfactual alternatives share the original proposal identity and
+        # context, but the existing scenario key still keeps each alternative unique.
+        if (proposal_digest_owners.setdefault(plan.proposal_digest, plan.proposal_id) != plan.proposal_id
+                or decision_digest_owners.setdefault(plan.decision_digest, plan.proposal_id) != plan.proposal_id):
+            raise ValueError("Proposal or decision evidence reused under another proposal identity")
         unique_plans.add(key)
         scenario_ids.add(plan.scenario_id)
         by_id[plan.outcome_id] = plan
 
     events = {}
     used_sources = set()
-    terminal_evidence_owners = {}
+    terminal_receipts = set()
     per_plan = defaultdict(dict)
     for index, pin in enumerate(observations):
         if index >= 2*_MAX_EVENTS or type(pin) is not PinnedObservation:
@@ -411,11 +421,15 @@ def replay_outcomes(scope: OutcomeScope, plans: Iterable[PinnedPlan],
         if event.state is OutcomeState.LABELLED and event.observed_at < plan.horizon_end:
             raise ValueError("Delayed outcome label has not matured")
         if event.state in _TERMINAL:
-            # Evidence identities represent outcome-specific terminal receipts.
-            # Shared raw market artifacts may underlie them, but cannot be
-            # passed as duplicate terminal receipts for another label.
-            if terminal_evidence_owners.setdefault(event.evidence_digest, event.outcome_id) != event.outcome_id:
-                raise ValueError("Terminal receipt evidence reused across hypothetical outcomes")
+            # Terminal and component receipt identities are exclusive across
+            # all distinct terminal events in this exact scope, including
+            # alternatives. Shared raw artifacts may underlie those receipts.
+            receipts = {event.evidence_digest}
+            if event.attribution is not None:
+                receipts.update(event.attribution.evidence_digests)
+            if terminal_receipts.intersection(receipts):
+                raise ValueError("Terminal or component receipt evidence reused")
+            terminal_receipts.update(receipts)
         used_sources.add(event.source_id)
         events[event.event_id] = event
         per_plan[event.outcome_id][event.sequence] = event

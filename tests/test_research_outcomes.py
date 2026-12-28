@@ -22,18 +22,21 @@ COUNTERFACTUAL = OutcomeScope(Scope("synthetic-research", Environment.HISTORICAL
 
 def plan(n=1, scope=PAPER):
     return OutcomePlan(scope, f"outcome-{n}", f"proposal-{n}", 1, "baseline",
-        T, HORIZON, "a"*64, "b"*64, "c"*64, "d"*64, "e"*64)
+        T, HORIZON, "a"*64, "b"*64, "c"*64,
+        canonical_hash({"proposal":n}), canonical_hash({"decision":n}))
 
 
-def attribution(gross="10", fees="2", shortfall="3", funding="1", net="4"):
+def attribution(gross="10", fees="2", shortfall="3", funding="1", net="4", *, receipt=None):
+    pins = ("1"*64, "2"*64, "3"*64, "4"*64, "5"*64) if receipt is None else tuple(
+        canonical_hash({"receipt":receipt,"component":part}) for part in ("gross","fee","shortfall","funding","net"))
     return Attribution(D(gross), D(fees), D(shortfall), D(funding), D(net),
-        "1"*64, "2"*64, "3"*64, "4"*64, "5"*64)
+        *pins)
 
 
 def observation(p, seq=1, *, state=OutcomeState.LABELLED, observed=HORIZON,
                 costs=None):
     if state is OutcomeState.LABELLED and costs is None:
-        costs=attribution()
+        costs=attribution(receipt=p.digest)
     return OutcomeObservation(p.scope, p.outcome_id, p.digest, f"{p.outcome_id}-event-{seq}",
         f"{p.outcome_id}-source-{seq}", seq, observed, state, canonical_hash({"fixture":p.outcome_id,"sequence":seq}), costs,
         state in (OutcomeState.LABELLED, OutcomeState.DECLINED, OutcomeState.UNFILLED))
@@ -182,7 +185,7 @@ class ResearchOutcomeTests(unittest.TestCase):
         p=plan(scope=COUNTERFACTUAL)
         alternative=replace(p,outcome_id="alternative",scenario_id="alternate-venue")
         first=observation(p)
-        second=observation(alternative,costs=attribution(gross="5",fees="1",shortfall="1",funding="0",net="3"))
+        second=observation(alternative,costs=attribution(gross="5",fees="1",shortfall="1",funding="0",net="3",receipt=alternative.digest))
         report=replay(COUNTERFACTUAL,[p,alternative],[first,second])
         self.assertIsNone(report.total_net_aud)
         self.assertEqual({row.scenario_id:row.net_aud for row in report.scenario_totals},
@@ -198,6 +201,38 @@ class ResearchOutcomeTests(unittest.TestCase):
             replay(COUNTERFACTUAL,[p,alternative],[first,replace(second,evidence_digest=first.evidence_digest)])
         with self.assertRaises(ValueError):
             replay(PAPER,[plan(),replace(plan(),outcome_id="second",proposal_version=2)],[])
+
+    def test_renamed_proposal_or_decision_evidence_cannot_duplicate_sample(self):
+        p=plan()
+        cloned=replace(p,outcome_id="copied-outcome",proposal_id="copied-proposal")
+        for alias in (cloned,replace(cloned,decision_digest="9"*64),
+                      replace(cloned,proposal_digest="8"*64)):
+            with self.subTest(alias=alias),self.assertRaises(ValueError):
+                replay(PAPER,[p,alias],[observation(p),observation(alias)])
+        original=plan(scope=COUNTERFACTUAL)
+        alternate=replace(original,outcome_id="alternate",scenario_id="alternate")
+        self.assertEqual(replay(COUNTERFACTUAL,[original,alternate],
+                               [observation(original),observation(alternate)]).labelled_count,2)
+        renamed=replace(alternate,proposal_id="aliased")
+        with self.assertRaises(ValueError):
+            replay(COUNTERFACTUAL,[original,renamed],[observation(original),observation(renamed)])
+
+    def test_component_receipts_unique_but_shared_model_feature_policy_allowed(self):
+        p,q=plan(1),plan(2)
+        a,b=observation(p),observation(q)
+        self.assertEqual((p.model_digest,p.feature_digest,p.policy_digest),
+                         (q.model_digest,q.feature_digest,q.policy_digest))
+        self.assertEqual(replay(PAPER,[p,q],[a,b]).total_net_aud,D(8))
+        for duplicate in (replace(b,attribution=a.attribution),
+                          replace(b,attribution=replace(b.attribution,
+                                  fee_evidence_digest=a.attribution.gross_evidence_digest)),
+                          replace(b,evidence_digest=a.attribution.net_evidence_digest),
+                          replace(b,attribution=replace(b.attribution,
+                                  net_evidence_digest=a.evidence_digest))):
+            for order in ([a,duplicate],[duplicate,a]):
+                with self.subTest(duplicate=duplicate),self.assertRaises(ValueError):
+                    replay(PAPER,[p,q],order)
+        self.assertEqual(replay(PAPER,[p,q],[a,b,a,b]).labelled_count,2)
 
     def test_terminal_evidence_flags_unknown_recovery_and_exact_bounds(self):
         p=plan()
@@ -230,7 +265,7 @@ class ResearchOutcomeTests(unittest.TestCase):
             cents=(gross,fees,shortfall,funding,net)
             for i,value in enumerate(cents):
                 expected[i]+=value
-            e=observation(p,costs=attribution(*(str(D(n)/100) for n in cents)))
+            e=observation(p,costs=attribution(*(str(D(n)/100) for n in cents),receipt=p.digest))
             events.append(e)
             labels[OutcomeLabel.WIN if net>0 else OutcomeLabel.LOSS if net<0 else OutcomeLabel.BREAKEVEN]+=1
         ordered=replay(PAPER,plans,events)
