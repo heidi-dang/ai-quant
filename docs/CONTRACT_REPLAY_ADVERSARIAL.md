@@ -43,3 +43,7 @@ Compileall and whitespace checks passed. The integration lead must verify the si
 ## Residual limits
 
 These tests establish neither authenticated provenance nor authoritative authorization. A bare digest cannot prove who created a dataset or event, and manifest observation ranges are assertions that a replay consumer must compare with the parsed events. Verified bytes remain immutable after the read, but current rights and digest pins must originate from trusted records. The synthetic replay result and reducer state are not signed certificates or durable financial state. Generic canonical payload nesting is bounded; aggregate wire-size limits and untrusted input decoding need qualification at future external entry points. Persistent reconciliation, database transaction isolation, real venue identities, external rights revocation, margin and fees across currencies, and execution quality remain outside this test track. No production fixture or release gate is marked qualified. LIVE_TRADING_ENABLED=false; RELEASE_QUALIFIED=false.
+
+## Integrated result
+
+All six baseline failures pass after the integration fixes. Domain timestamps are stabilized to UTC, same-asset spot pairs are refused, lifecycle event sequences are bounded, decimal contexts are independent of mutable defaults, and reservation time cannot regress through mutated timestamp evidence. All 11 added adversarial test methods passed, including the 250 seeded exact-accounting comparisons. These are measured synthetic reference tests, not a comprehensive live-market qualification.

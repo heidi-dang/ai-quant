@@ -57,3 +57,5 @@ sha256sum "$root"/wheels/*.whl | tee "$root/wheel-hashes.txt"
     -w start >"$root/start.log" 2>&1
 started=1
 "${clean[@]}" "PSYCOPG_IMPL=python" "$venv" -I "$repo/scripts/smoke_paper_driver.py" "$root/socket" 2>&1 | tee "$root/smoke.log"
+"${clean[@]}" "PSYCOPG_IMPL=python" "AI_QUANT_DRIVER_TEST_ROOT=$root" "PYTHONPATH=$repo/src" \
+    "$venv" -m unittest tests.integration.test_paper_workflow -v 2>&1 | tee "$root/workflow.log"

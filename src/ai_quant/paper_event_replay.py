@@ -9,7 +9,7 @@ it does not authorize, reserve or release funds or write to a database.
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Context, Decimal, localcontext
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 import json
 import re
 from uuid import UUID
@@ -22,7 +22,8 @@ from ai_quant.paper_lifecycle import (
 )
 
 _CASH = re.compile(r"(?:0|[1-9][0-9]{0,24})(?:\.[0-9]{1,16})?")
-_CONTEXT = Context(prec=80)
+_CONTEXT = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+                   capitals=1, clamp=0, flags=[], traps=[InvalidOperation, DivisionByZero, Overflow])
 _PAYLOAD_FIELDS = {
     "fill": {"fill_id", "quantity", "price_aud", "fee_aud"},
     "cancel": {"phase"},
