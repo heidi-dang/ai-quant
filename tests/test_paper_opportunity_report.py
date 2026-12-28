@@ -17,7 +17,10 @@ from ai_quant.strategy_contract import StrategyStatus, evaluate_strategy
 from tests.test_paper_exposure import T
 from tests.test_professional_rules import REQUEST, evaluate as evaluate_rules
 from tests.test_research_depth_cost import estimate as estimate_depth
-from tests.test_research_uncertainty import evaluate as evaluate_uncertainty
+from tests.test_research_uncertainty import evaluate as evaluate_uncertainty, fixture as uncertainty_fixture
+from tests.test_research_depth_cost import PLAN as DEPTH_PLAN
+from tests.test_paper_orderbook import engine as book_engine, at as book_at
+from ai_quant.research_depth_cost import estimate_buy_depth
 from tests.test_strategy_contract import SPEC, evaluate as evaluate_strategy_fixture
 
 
@@ -241,9 +244,10 @@ class OpportunityReportTests(unittest.TestCase):
                 make_report(uncertainty=replace(UNCERTAINTY, training=support))
 
         valid_support = BlockSupport(0, 0, 0, 0, 0, 0)
-        self.assertEqual(make_report(
-            uncertainty=replace(UNCERTAINTY, training=valid_support)
-        ).uncertainty.training, valid_support)
+        with self.assertRaises(OpportunityReportError):
+            make_report(uncertainty=replace(UNCERTAINTY, training=valid_support))
+        genuine = evaluate_uncertainty(uncertainty_fixture(min_train_support=3))
+        self.assertEqual(make_report(uncertainty=genuine,pins=pins_for(uncertainty=genuine)).uncertainty.training,genuine.training)
 
         valid = UNCERTAINTY.validation
         malformed_bootstraps = (
@@ -264,9 +268,9 @@ class OpportunityReportTests(unittest.TestCase):
         missing_rates = replace(
             valid, point_rate=None, lower=None, upper=None, one_sided_lower=None,
         )
-        self.assertIsNone(make_report(
-            uncertainty=replace(UNCERTAINTY, validation=missing_rates)
-        ).uncertainty.validation.point_rate)
+        with self.assertRaises(OpportunityReportError):
+            make_report(uncertainty=replace(UNCERTAINTY, validation=missing_rates))
+        self.assertIsNone(make_report(uncertainty=genuine,pins=pins_for(uncertainty=genuine)).uncertainty.validation.point_rate)
         with self.assertRaises(ValueError):
             make_report(uncertainty=replace(UNCERTAINTY, definition="  "))
 
@@ -289,8 +293,12 @@ class OpportunityReportTests(unittest.TestCase):
                 make_report(**{name: replace(evidence, **changes)})
 
         no_cash_receipt_value = replace(DEPTH, cash_remaining_aud=None)
-        report = make_report(depth=no_cash_receipt_value)
-        self.assertIsNone(report.depth.cash_remaining_aud)
+        with self.assertRaises(OpportunityReportError):
+            make_report(depth=no_cash_receipt_value)
+        recovery=book_engine()
+        view=recovery.view(as_of=book_at(0))
+        genuine_depth=estimate_buy_depth(recovery,view,DEPTH_PLAN,cutoff=book_at(0))
+        self.assertIsNone(make_report(depth=genuine_depth,pins=pins_for(depth=genuine_depth)).depth.cash_remaining_aud)
         for slices in ([], (object(),)):
             with self.subTest(slices_type=type(slices).__name__), self.assertRaises(TypeError):
                 make_report(depth=replace(DEPTH, slices=slices))
