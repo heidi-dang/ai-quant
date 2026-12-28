@@ -188,3 +188,15 @@ The critical branch inventory expanded to 2,602 with the synthetic portfolio bre
 | Critical branches | 2,478 / 2,602 | 95.23% |
 
 Both numeric thresholds met without exclusions. 761 discovered methods, 641 successful instrumented methods, 120 explicit skips, zero failures/errors. Both socket-only clusters stopped. The separate local runs verified the 606 offline and retained-evidence methods, 115 migration methods through 0013, 18 legacy and 19 reconciled driver methods and three actual G11 methods. Six narrowly reviewed synthetic mutations were individually detected at the intended assertion; see [mutation qualification](MUTATION_QUALIFICATION.md). The full G20 invariant, SQL branch and mutation catalogue is not qualified.
+
+## Integrated Sprint 11 remeasurement
+
+Exact source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e` adds the synthetic financial, research, resource, eligibility and view contracts to the critical inventory. Every application source file remains in the overall denominator. Coverage.py 7.10.7 on CPython 3.12.3 instrumented the two separate private PostgreSQL 16.16 driver fixtures as well as the enabled Python methods.
+
+| Metric | Covered / total | Result |
+|---|---:|---:|
+| Overall lines | 14,759 / 14,994 | 98.43% |
+| All branches | 5,094 / 5,326 | 95.64% |
+| Critical branches | 4,629 / 4,802 | 96.40% |
+
+Both numeric thresholds passed. The final instrumented run found 1,082 methods, 962 passed, zero failures or errors, and 120 explicit skips. As designed, the harness returned exit 1 because the separate opt-in methods were not all instrumented. The separate offline/retained evidence run passed 927 methods, with 155 opt-ins separately covered by the unchanged 115 SQL migration methods, 37 actual driver methods and three G11 methods. The exact hosted offline discovery command also passed, with 157 skips including two private retained-artifact tests. Compile and diff checks passed. Twelve reviewed synthetic mutants were killed at their intended regression assertions. No source exclusions, adjusted thresholds or globally representative mutation score are claimed. G20 remains partial pending the full invariant catalogue and independent release qualification.

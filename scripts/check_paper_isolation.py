@@ -25,6 +25,9 @@ RESEARCH = (
     "tool_policy", "paper_orderbook", "research_jobs",
     "research_indicators", "research_regimes", "research_model_registry", "research_rate_budget",
     "strategy_contract", "research_depth_cost", "research_trial_control", "research_uncertainty",
+    "paper_eligibility", "paper_degradation", "research_adapter_contract", "research_surveillance",
+    "research_knowledge", "research_resource_budget", "research_schedule", "research_release_contract",
+    "research_mcp_fixture", "research_drift",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
@@ -32,10 +35,12 @@ AUTHORITY = (
     "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal",
     "paper_valuation", "paper_recovery", "recovery_wire", "paper_recovery_store",
     "paper_event_replay", "event_wire", "professional_rules", "paper_reconciled_admission",
-    "research_job_store", "research_worker_fixture",
+    "research_job_store", "research_worker_fixture", "paper_breakers", "paper_review_record",
+    "paper_opportunity_report", "paper_portfolio_report", "research_registry_store", "paper_stress",
+    "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing",
 )
 STANDARD = {
-    "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
+    "bisect", "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
     "io", "math", "os", "pathlib", "re", "stat", "threading", "typing", "uuid", "zipfile", "zlib",
 }
 
@@ -46,10 +51,13 @@ def dependency_check(source):
         for node in ast.walk(tree):
             modules = ([a.name for a in node.names] if isinstance(node, ast.Import)
                        else [node.module] if isinstance(node, ast.ImportFrom) else [])
+            if isinstance(node, ast.ImportFrom) and node.module == "ai_quant" and any(
+                    item.name not in {"LIVE_TRADING_ENABLED", "RELEASE_QUALIFIED"} for item in node.names):
+                raise RuntimeError(f"Unapproved root-package fixture import: {name}")
             for module in modules:
                 if module is None or (
                     module.split(".")[0] not in STANDARD
-                    and module not in {f"ai_quant.{item}" for item in RESEARCH}
+                    and module not in ({"ai_quant"} | {f"ai_quant.{item}" for item in RESEARCH})
                 ):
                     raise RuntimeError(f"Unapproved fixture dependency: {name}: {module}")
 

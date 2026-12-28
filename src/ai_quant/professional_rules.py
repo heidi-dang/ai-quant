@@ -331,15 +331,26 @@ class RuleReceipt:
 
 @dataclass(frozen=True, slots=True)
 class RuleReport:
-    """Complete immutable research receipt; never an actionable opportunity."""
+    """Complete immutable research receipt; never an actionable opportunity.
 
+    Scope and check time are recoverable, typed and digest-bound independently
+    from the rule catalog version. Earlier context-only report digests are not
+    interchangeable with this explicit report schema.
+    """
+
+    schema_version: int
     rulebook_version: str
     rulebook_sha256: str
     context_sha256: str
+    scope: Scope
+    checked_at: datetime
     form: InstrumentForm
     receipts: tuple[RuleReceipt, ...]
 
     def __post_init__(self) -> None:
+        _schema(self.schema_version)
+        _scope(self.scope)
+        object.__setattr__(self, "checked_at", utc_time(self.checked_at))
         if (type(self.rulebook_version) is not str or self.rulebook_version != RULEBOOK_VERSION
                 or type(self.rulebook_sha256) is not str or self.rulebook_sha256 != RULEBOOK_SHA256):
             raise ValueError("Unrecognized professional rulebook")
@@ -383,8 +394,10 @@ class RuleReport:
     @property
     def sha256(self) -> str:
         return canonical_hash({
+            "schema_version": self.schema_version, "kind": "professional_rule_report",
             "version": self.rulebook_version, "rulebook_sha256": self.rulebook_sha256,
-            "context_sha256": self.context_sha256, "form": self.form.value,
+            "context_sha256": self.context_sha256, "scope": _scope_wire(self.scope),
+            "checked_at": self.checked_at, "form": self.form.value,
             "receipts": [row.to_dict() for row in self.receipts], "disposition": "research_only",
         })
 
@@ -681,5 +694,8 @@ def evaluate_professional_rules(
     put(RuleId.PR40, RuleStatus.PASS,
         "Unresolved and failed hard rules remain in research; no approval or execution is emitted.",
         evidence=(request.sha256,))
-    return RuleReport(RULEBOOK_VERSION, RULEBOOK_SHA256, context, request.form,
-                      tuple(rows[rule] for rule in RuleId))
+    return RuleReport(
+        schema_version=1, rulebook_version=RULEBOOK_VERSION, rulebook_sha256=RULEBOOK_SHA256,
+        context_sha256=context, scope=request.scope, checked_at=request.checked_at,
+        form=request.form, receipts=tuple(rows[rule] for rule in RuleId),
+    )
