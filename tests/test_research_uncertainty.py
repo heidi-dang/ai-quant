@@ -184,3 +184,32 @@ class ResearchUncertaintyTests(unittest.TestCase):
                       replace(plan, outcomes_sha256=later.sha256)))
         with self.assertRaises(UncertaintyError):
             evaluate(evaluated_at=at(68))
+
+    def test_alternate_valid_receipts_require_matching_pins(self):
+        dataset, experiment, split, outcomes, plan = fixture()
+        with self.assertRaises(ValueError):
+            replace(plan, split_sha256="not-a-digest")
+        with self.assertRaises(UncertaintyError):
+            evaluate((None, experiment, split, outcomes, plan))
+        modified = replace(outcomes, records=(
+            replace(outcomes.records[0], net_pnl_aud=Decimal("2")), *outcomes.records[1:]
+        ))
+        with self.assertRaises(UncertaintyError):
+            evaluate((dataset, experiment, split, modified, plan))
+        another_experiment = replace(experiment, seed=experiment.seed + 1)
+        another_split = qualify_experiment(
+            dataset, another_experiment, expected_plan_sha256=another_experiment.sha256,
+            evaluated_at=split.evaluated_at,
+        )
+        with self.assertRaises(UncertaintyError):
+            evaluate((dataset, another_experiment, another_split, outcomes, plan))
+        with self.assertRaises(UncertaintyError):
+            evaluate((dataset, another_experiment, split, outcomes, plan))
+
+    def test_exact_half_even_rounding_at_ties(self):
+        from fractions import Fraction
+        from ai_quant.research_uncertainty import _rounded
+
+        # 1/8192 = 0.0001220703125, 3/8192 = 0.0003662109375.
+        self.assertEqual(_rounded(Fraction(1, 8192)), Decimal("0.000122070312"))
+        self.assertEqual(_rounded(Fraction(3, 8192)), Decimal("0.000366210938"))
