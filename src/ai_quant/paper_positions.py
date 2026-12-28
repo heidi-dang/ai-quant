@@ -14,7 +14,7 @@ from decimal import (
     localcontext,
 )
 
-from ai_quant.contracts import canonical_hash
+from ai_quant.contracts import SpotInstrument, canonical_hash
 from ai_quant.domain import Environment, Scope
 from ai_quant.event_wire import parse_event_wire
 from ai_quant.paper_event_replay import SettlementReceipt, replay_order
@@ -34,10 +34,16 @@ class PositionInput:
     intent: PaperOrderIntent
     receipt: SettlementReceipt
     wire_records: tuple[bytes, ...]
+    instrument: SpotInstrument
 
     def __post_init__(self) -> None:
         if type(self.intent) is not PaperOrderIntent or type(self.receipt) is not SettlementReceipt:
             raise TypeError("Validated paper intent and expected settlement receipt required")
+        if (type(self.instrument) is not SpotInstrument
+                or self.instrument.symbol != self.intent.proposal.symbol
+                or not self.instrument.venue.startswith("synthetic-")
+                or self.instrument.venue == "synthetic-"):
+            raise ValueError("Position input requires explicit synthetic instrument metadata")
         if (type(self.wire_records) is not tuple
                 or len(self.wire_records) > _MAX_RECORDS
                 or any(type(record) is not bytes for record in self.wire_records)):
@@ -50,6 +56,8 @@ class AcquisitionEvidence:
     proposal_id: str
     position_group_id: str
     symbol: str
+    venue: str
+    instrument_digest: str
     terminal_status: str
     settlement_event_id: str
     replay_hash: str
@@ -66,6 +74,7 @@ class AcquisitionEvidence:
 class PaperPosition:
     scope: Scope
     symbol: str
+    venue: str
     quantity: Decimal
     principal_cost_aud: Decimal
     fees_aud: Decimal
@@ -94,7 +103,7 @@ def _acquisition(scope: Scope, item: PositionInput) -> AcquisitionEvidence:
     if item.intent.scope != scope or item.receipt.scope != scope:
         raise ValueError("Position input does not belong to the paper sleeve")
     replay = replay_order(item.intent, (parse_event_wire(raw).to_pair()
-                                       for raw in item.wire_records))
+                                       for raw in item.wire_records), instrument=item.instrument)
     receipt = replay.settlement
     if receipt is None or not _same_receipt(item.receipt, receipt):
         raise ValueError("Terminal replay does not match the expected settlement receipt")
@@ -113,7 +122,7 @@ def _acquisition(scope: Scope, item: PositionInput) -> AcquisitionEvidence:
             raise ValueError("Acquisition accounting differs from terminal settlement")
     return AcquisitionEvidence(
         item.intent.order_id, proposal.proposal_id, proposal.position_group_id, proposal.symbol,
-        receipt.terminal_status, receipt.settlement_event_id, receipt.replay_hash, quantity,
+        item.instrument.venue, canonical_hash(item.instrument.to_dict()), receipt.terminal_status, receipt.settlement_event_id, receipt.replay_hash, quantity,
         principal, fees, basis, receipt.reservation_aud,
         tuple(event.event_id for event in state.events),
         tuple(fill.fill_id for fill in fills),
@@ -171,16 +180,16 @@ def derive_positions(scope: Scope, inputs: Iterable[PositionInput]) -> PositionE
         fill_ids.update(acquisition.fill_ids)
 
     acquisitions = tuple(by_order[key] for key in sorted(by_order))
-    grouped: dict[str, list[AcquisitionEvidence]] = {}
+    grouped: dict[tuple[str, str], list[AcquisitionEvidence]] = {}
     for row in acquisitions:
         if row.quantity:
-            grouped.setdefault(row.symbol, []).append(row)
+            grouped.setdefault((row.venue, row.symbol), []).append(row)
 
     positions = []
     with localcontext(_CONTEXT):
-        for symbol, orders in sorted(grouped.items()):
+        for (venue, symbol), orders in sorted(grouped.items()):
             positions.append(PaperPosition(
-                scope, symbol, sum((order.quantity for order in orders), _ZERO),
+                scope, symbol, venue, sum((order.quantity for order in orders), _ZERO),
                 sum((order.principal_cost_aud for order in orders), _ZERO),
                 sum((order.fees_aud for order in orders), _ZERO),
                 sum((order.cost_basis_aud for order in orders), _ZERO),
@@ -188,7 +197,7 @@ def derive_positions(scope: Scope, inputs: Iterable[PositionInput]) -> PositionE
             ))
         total = sum((position.cost_basis_aud for position in positions), _ZERO)
     digest = canonical_hash({
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "paper_position_evidence",
         "scope": {"sleeve": scope.sleeve, "environment": scope.environment.value},
         "acquisitions": [_digest_row(row) for row in acquisitions],
