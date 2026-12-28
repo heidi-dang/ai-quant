@@ -6,7 +6,7 @@ orders. Digests bind content, not identity or authorization.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hmac
 import re
@@ -47,6 +47,7 @@ class AdminReviewEvidence:
     recorded_at: datetime
     expires_at: datetime
     stale: bool
+    consumed: bool
 
     def __post_init__(self) -> None:
         if (type(self.review_id) is not str or _IDENTIFIER.fullmatch(self.review_id) is None
@@ -56,7 +57,8 @@ class AdminReviewEvidence:
                 or type(self.digest) is not str or _SHA256.fullmatch(self.digest) is None
                 or type(self.evidence_digest) is not str
                 or _SHA256.fullmatch(self.evidence_digest) is None
-                or type(self.stale) is not bool):
+                or type(self.stale) is not bool or type(self.consumed) is not bool
+                or self.consumed and self.status != ReviewStatus.APPROVED.value):
             raise AdminViewError("Malformed bounded review summary")
         object.__setattr__(self, "recorded_at", utc_time(self.recorded_at))
         object.__setattr__(self, "expires_at", utc_time(self.expires_at))
@@ -121,6 +123,7 @@ class PaperAdminProjection:
     activated_at: datetime
     expires_at: datetime
     checked_at: datetime
+    review_state_digest: str
     reviews: tuple[AdminReviewEvidence, ...]
     capabilities: AdminCapabilities
     reports: tuple[AdminReportEvidence, ...]
@@ -175,7 +178,9 @@ class PaperAdminProjection:
                 or any(type(value) is not int or not 1 <= value <= 2**63 - 1
                        for value in (self.mandate_version, self.mandate_epoch))
                 or type(self.mandate_digest) is not str
-                or _SHA256.fullmatch(self.mandate_digest) is None):
+                or _SHA256.fullmatch(self.mandate_digest) is None
+                or type(self.review_state_digest) is not str
+                or _SHA256.fullmatch(self.review_state_digest) is None):
             raise AdminViewError("Malformed mandate identity or digest")
         # Reuse the authoritative bounded four-value contract rather than
         # introducing a second interpretation of its numeric limits.
@@ -184,7 +189,7 @@ class PaperAdminProjection:
             self.max_notional_pct, self.max_loss_pct,
         )
         checked = utc_time(self.checked_at)
-        if checked != self.checked_at:
+        if self.checked_at.tzinfo is not timezone.utc or self.checked_at.fold != 0:
             raise AdminViewError("Canonical UTC projection time required")
         activated = utc_time(self.activated_at)
         expires = utc_time(self.expires_at)
@@ -196,6 +201,8 @@ class PaperAdminProjection:
             raise AdminViewError("Invalid read-only mandate status")
         if (self.status == "expired") != (checked >= expires):
             raise AdminViewError("Mandate status disagrees with its expiry")
+        if self.status != "active" and self.capabilities.entry_review_ready:
+            raise AdminViewError("Inactive mandate cannot report entry review readiness")
         review_ids = tuple(row.review_id for row in self.reviews)
         report_ids = tuple((row.report_id, row.version) for row in self.reports)
         if (review_ids != tuple(sorted(set(review_ids)))
@@ -241,6 +248,7 @@ def _preimage(view: PaperAdminProjection) -> dict[str, object]:
             "expires_at": view.expires_at,
         },
         "checked_at": view.checked_at,
+        "review_state_digest": view.review_state_digest,
         "reviews": [{
             "review_id": row.review_id,
             "version": row.version,
@@ -250,6 +258,7 @@ def _preimage(view: PaperAdminProjection) -> dict[str, object]:
             "recorded_at": row.recorded_at,
             "expires_at": row.expires_at,
             "stale": row.stale,
+            "consumed": row.consumed,
         } for row in view.reviews],
         "capabilities": {
             "local_monitoring": view.capabilities.local_monitoring,
@@ -293,6 +302,19 @@ def _mandate_status(state: ApprovalState, now: datetime) -> str:
     }[mandate.status]
 
 
+def review_state_digest(state: ReviewState) -> str:
+    """Pin the complete immutable review history and one-use receipts."""
+    if type(state) is not ReviewState:
+        raise TypeError("Typed review state required")
+    return canonical_hash({
+        "kind": "synthetic-paper-admin-review-state-v1",
+        "records": [record.sha256 for record in state.registry.records],
+        "receipts": [[receipt.record.sha256, receipt.consumed_at] for receipt in state.receipts],
+        "last_checked_at": state.last_checked_at,
+        "clock_compromised": state.clock_compromised,
+    })
+
+
 def _reviews(state: ReviewState, scope: Scope, now: datetime) -> tuple[AdminReviewEvidence, ...]:
     latest = {}
     for record in state.registry.records:
@@ -301,8 +323,9 @@ def _reviews(state: ReviewState, scope: Scope, now: datetime) -> tuple[AdminRevi
     ordered = tuple(sorted(latest.values(), key=lambda row: row.review_id))
     if len(ordered) > _MAX_REVIEWS:
         raise AdminViewError("Review evidence exceeds the projection bound")
-    if any(record.recorded_at > now for record in ordered):
+    if any(record.recorded_at > state.last_checked_at for record in ordered):
         raise AdminViewError("Future review evidence is not projectable")
+    consumed = {receipt.record.sha256 for receipt in state.receipts}
     rows = []
     for record in ordered:
         status = record.status.value
@@ -310,6 +333,7 @@ def _reviews(state: ReviewState, scope: Scope, now: datetime) -> tuple[AdminRevi
         rows.append(AdminReviewEvidence(
             record.review_id, record.version, status, record.sha256,
             record.evidence_digest, record.recorded_at, record.expires_at, stale,
+            record.sha256 in consumed,
         ))
     return tuple(rows)
 
@@ -353,6 +377,7 @@ def project_paper_admin(
     review_state: ReviewState,
     expected_scope: Scope,
     expected_mandate_digest: str,
+    expected_review_state_digest: str,
     eligibility_registry: EligibilityRegistry,
     health_evidence: HealthEvidence,
     expected_health_scope: EligibilityScope,
@@ -387,6 +412,11 @@ def project_paper_admin(
     if mandate_state.clock_compromised:
         raise AdminViewError("Mandate clock state is compromised")
     _fresh_context(mandate_state.last_checked_at, checked, "Mandate state")
+    review_digest = review_state_digest(review_state)
+    if (type(expected_review_state_digest) is not str
+            or _SHA256.fullmatch(expected_review_state_digest) is None
+            or not hmac.compare_digest(review_digest, expected_review_state_digest)):
+        raise AdminViewError("Review state differs from its independent digest pin")
     if review_state.clock_compromised:
         raise AdminViewError("Review clock state is compromised")
     _fresh_context(review_state.last_checked_at, checked, "Review state")
@@ -422,15 +452,18 @@ def project_paper_admin(
     }
     if any(reason in fatal for reason in decision.reasons):
         raise AdminViewError("Capability evidence is mismatched, stale or unqualified")
+    status = _mandate_status(mandate_state, checked)
+    reasons = tuple(reason.value for reason in decision.reasons)
+    if status != "active":
+        reasons += ("mandate-not-active",)
     capabilities = AdminCapabilities(
         decision.local_monitoring, decision.research_ready,
-        decision.entry_review_ready, decision.reduction_review_ready,
-        tuple(reason.value for reason in decision.reasons), decision.health_digest,
+        status == "active" and decision.entry_review_ready, decision.reduction_review_ready,
+        reasons, decision.health_digest,
     )
     reviews = _reviews(review_state, expected_scope, checked)
     report_rows = _reports(reports, expected_report_digests, expected_scope, checked)
     settings = mandate.settings
-    status = _mandate_status(mandate_state, checked)
     draft = PaperAdminProjection.__new__(PaperAdminProjection)
     # Build the canonical body without exposing or storing any caller identity.
     values = {
@@ -442,7 +475,7 @@ def project_paper_admin(
         "max_notional_pct": settings.max_notional_pct,
         "max_loss_pct": settings.max_loss_pct, "status": status,
         "activated_at": mandate.activated_at, "expires_at": mandate.expires_at,
-        "checked_at": checked, "reviews": reviews,
+        "checked_at": checked, "review_state_digest": review_digest, "reviews": reviews,
         "capabilities": capabilities, "reports": report_rows,
         "projection_digest": "",
     }

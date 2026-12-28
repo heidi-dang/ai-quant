@@ -18,7 +18,7 @@ from ai_quant.paper_review_record import (
     initial_state as initial_review_state,
 )
 from ai_quant.paper_admin_view import (
-    AdminViewError, PaperAdminProjection, project_paper_admin,
+    AdminViewError, PaperAdminProjection, project_paper_admin, review_state_digest,
 )
 from tests.test_paper_eligibility import R, S
 from tests.test_paper_opportunity_report import make_report
@@ -65,14 +65,16 @@ def review_state(now=ADMIN_NOW, *, scope=SCOPE, status=ReviewStatus.APPROVED):
 def project(*, mandate_value=None, now=ADMIN_NOW, health_changes=None,
             review=None, expected_scope=SCOPE, expected_health_scope=HEALTH_SCOPE,
             reports=(), expected_report_digests=None, approval_state=None,
-            expected_mandate_digest=None):
+            expected_mandate_digest=None, expected_review_state_digest=None):
     eligibility, health = current_health(now, **(health_changes or {}))
     state = approval_state or initial_state(
         mandate_value or mandate(), now=now - timedelta(seconds=1),
     )
+    review = review or review_state(now)
     return project_paper_admin(
         approval_state=state,
-        review_state=review or review_state(now),
+        review_state=review,
+        expected_review_state_digest=(expected_review_state_digest if expected_review_state_digest is not None else review_state_digest(review)),
         expected_scope=expected_scope,
         expected_mandate_digest=(
             expected_mandate_digest or state.mandate.sha256
@@ -175,6 +177,7 @@ class PaperAdminProjectionTests(unittest.TestCase):
             project_paper_admin(
                 approval_state=None, review_state=review_state(),
                 expected_scope=SCOPE, expected_mandate_digest=mandate().sha256,
+                expected_review_state_digest=review_state_digest(review_state()),
                 eligibility_registry=EligibilityRegistry((eligibility,)),
                 health_evidence=health, expected_health_scope=HEALTH_SCOPE,
                 expected_health_digest=health.sha256,
