@@ -77,8 +77,8 @@ jobs:
           echo "PG_BINDIR=$bin" >> "$GITHUB_ENV"
           echo "PG_SHAREDIR=$share" >> "$GITHUB_ENV"
           echo "PG_TEST_PSQL=$bin/psql" >> "$GITHUB_ENV"
-      - name: Verify isolated reservation, settlement and restart recovery
-        run: bash scripts/test_paper_settlement.sh
+      - name: Verify isolated reservation, settlement, event inbox and restart recovery
+        run: bash scripts/test_paper_events.sh
       - name: Verify hash-locked driver and complete paper transaction (Python 3.12)
         run: bash scripts/test_paper_driver.sh
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
