@@ -7,10 +7,11 @@ market data, execution, or database effects. This is a foundation for later
 external adapter parity, not evidence of Nautilus or venue parity.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
+import re
 from uuid import UUID
 
 from ai_quant.contracts import SpotInstrument, canonical_hash
@@ -21,11 +22,12 @@ from ai_quant.paper_lifecycle import (
     CancelEvent, CancelPhase, FillEvent, FinalizeEvent, OrderStatus, PaperOrderIntent,
 )
 from ai_quant.paper_recovery import (
-    RecoveryEvent, RecoveryIntent, RecoveryKind, replay_recovery,
+    RecoveryEvent, RecoveryIntent, RecoveryKind, replay_recovery, restore_recovery,
 )
 
 # Integer quantity/price/fee units use eight decimal places; all accumulated
 # cash uses sixteen. The independent oracle never performs Decimal arithmetic.
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _UNIT = 100_000_000
 _QTY = 312_500_000
 _PRICE = 2_012_000_000
@@ -102,13 +104,18 @@ class SimulatorParityReceipt:
         roster=tuple((name,len(script)) for name,script in _CASES)+(("unknown-recovery",10),)
         if (type(self.suite_sha256) is not str or self.suite_sha256 != fixture_suite_digest()
                 or type(self.cases) is not tuple or len(self.cases) != len(roster)
-                or type(self.digest) is not str):
+                or not _valid_digest(self.digest)):
             return False
         for case,(name,count) in zip(self.cases,roster):
             if (type(case) is not ParityCase or type(case.case_id) is not str or case.case_id != name
                     or type(case.steps) is not tuple or len(case.steps) != count
                     or any(type(step) is not ParityStep or type(step.expected) is not ParitySnapshot
                            or type(step.observed) is not ParitySnapshot for step in case.steps)):
+                return False
+            for step in case.steps:
+                if not _step_evidence_valid(step):
+                    return False
+            if name == "duplicate" and case.steps[0].adapter_digest != case.steps[1].adapter_digest:
                 return False
         try:
             return self.digest == _receipt_digest(self.suite_sha256,self.cases)
@@ -231,6 +238,43 @@ def _oracle(prior, step, seen):
     return ParitySnapshot(step.status,quantity,principal,fee,spent,
                           0 if terminal else _COMMITMENT-spent,
                           _COMMITMENT-spent if terminal else 0,count,terminal,not step.accept)
+
+
+def _valid_digest(value):
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
+def _step_evidence_valid(step):
+    if (not _valid_digest(step.evidence_digest)
+            or type(step.observed.rejected) is not bool
+            or type(step.observed.settlement) is not bool):
+        return False
+    # Rejected attempts preserve the preceding state for diagnosis, but
+    # have no successful adapter replay or new terminal settlement receipt.
+    if step.observed.rejected:
+        return step.adapter_digest is None and step.settlement_digest is None
+    if not _valid_digest(step.adapter_digest):
+        return False
+    return (_valid_digest(step.settlement_digest) if step.observed.settlement
+            else step.settlement_digest is None)
+
+
+def _exact_preimage(expected,observed):
+    """Compare actual immutable recovery types throughout the trusted preimage."""
+    kind=type(expected)
+    if type(observed) is not kind:
+        return False
+    if kind is tuple:
+        return len(expected)==len(observed) and all(
+            _exact_preimage(left,right) for left,right in zip(expected,observed))
+    if kind is datetime:
+        return observed.tzinfo is timezone.utc and observed.fold==0 and expected==observed
+    if kind is Decimal:
+        return expected.as_tuple()==observed.as_tuple()
+    if is_dataclass(expected):
+        return all(_exact_preimage(getattr(expected,field.name),getattr(observed,field.name))
+                   for field in fields(expected))
+    return expected==observed
 
 
 def _snapshot_exact(left,right):
@@ -359,8 +403,21 @@ def _recovery(intent,instrument):
                     len(state.journal),state.settlement is not None)
         # Verify recovery's actual observed wire records, rather than silently
         # substituting the supplied input history for its reported quantities.
-        if state.wire_records != tuple(serialize_event_wire(*pair) for pair in pairs):
+        expected_wires=tuple(serialize_event_wire(*pair) for pair in pairs)
+        if not _exact_preimage(tuple(controls),state.journal) or not _exact_preimage(recovery,state.intent):
+            observed=ParitySnapshot(**{**_body(observed),"status":"recovery-journal-mismatch"})
+        elif not _exact_preimage(expected_wires,state.wire_records):
             observed=ParitySnapshot(**{**_body(observed),"status":"recovery-wire-mismatch"})
+        else:
+            # Independently reconstruct the expected checkpoint from the full
+            # typed controls and verify every actual immutable state field.
+            try:
+                restored=restore_recovery(recovery,tuple(controls),state.checkpoint_digest)
+                checkpoint_exact=_exact_preimage(restored,state)
+            except (TypeError,ValueError):
+                checkpoint_exact=False
+            if not checkpoint_exact:
+                observed=ParitySnapshot(**{**_body(observed),"status":"recovery-checkpoint-mismatch"})
         if terminal and state.settlement is not None:
             receipt=state.settlement
             # Quantity is carried by the exact wire evidence and independently

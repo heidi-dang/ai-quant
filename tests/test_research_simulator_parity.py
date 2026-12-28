@@ -148,3 +148,54 @@ class SimulatorParityTests(TestCase):
             receipt=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
         self.assertFalse(receipt.parity_matched)
         self.assertEqual(receipt.cases[-1].steps[-1].observed.status,"recovery-wire-mismatch")
+
+    def test_actual_recovery_full_control_preimage_and_immutable_wire_types(self):
+        from dataclasses import replace
+        from datetime import timedelta
+        from decimal import Decimal
+        from ai_quant import research_simulator_parity as parity
+        baseline=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        original=parity.replay_recovery
+        for mutation in (
+            lambda state:replace(state,journal=(*state.journal[:-1],
+                replace(state.journal[-1],observed_at=state.journal[-1].observed_at+timedelta(seconds=1)))),
+            lambda state:replace(state,journal=(*state.journal[:-1],
+                replace(state.journal[-1],terminal_proof=replace(state.journal[-1].terminal_proof,
+                    fee_aud=Decimal("0.2"))))),
+            lambda state:replace(state,wire_records=tuple(bytearray(wire) for wire in state.wire_records)),
+            lambda state:replace(state,checkpoint_digest="0"*64),
+        ):
+            def wrong(*args,**kwargs):
+                state=original(*args,**kwargs)
+                return mutation(state) if state.settlement is not None else state
+            with patch.object(parity,"replay_recovery",side_effect=wrong):
+                altered=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+            self.assertFalse(altered.parity_matched)
+            self.assertFalse(altered.cases[-1].steps[-1].matched)
+            self.assertNotEqual(altered.digest,baseline.digest)
+
+    def test_rehashed_receipt_requires_digest_presence_and_duplicate_continuity(self):
+        from dataclasses import replace
+        from ai_quant import research_simulator_parity as parity
+        baseline=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        def mutate(case_index,step_index,changes):
+            case=baseline.cases[case_index]
+            steps=tuple(replace(step,**changes) if index==step_index else step
+                        for index,step in enumerate(case.steps))
+            cases=tuple(replace(row,steps=steps) if index==case_index else row
+                        for index,row in enumerate(baseline.cases))
+            return replace(baseline,cases=cases,digest=parity._receipt_digest(baseline.suite_sha256,cases))
+        for case_index,step_index,changes in (
+            (0,2,{"adapter_digest":None,"settlement_digest":None,"evidence_digest":"bad"}),
+            (0,2,{"adapter_digest":None}),
+            (0,2,{"settlement_digest":None}),
+            (0,2,{"evidence_digest":"bad"}),
+            (0,0,{"settlement_digest":"1"*64}),
+            (2,1,{"adapter_digest":"9"*64}),
+            (3,1,{"adapter_digest":"9"*64}),
+            (3,1,{"settlement_digest":"9"*64}),
+        ):
+            with self.subTest(changes=changes):
+                altered=mutate(case_index,step_index,changes)
+                self.assertFalse(altered.verify_digest())
+                self.assertFalse(altered.parity_matched)
