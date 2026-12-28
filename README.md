@@ -1,0 +1,46 @@
+# AI Quant
+
+AI Quant is a local-first quantitative research and paper-trading platform. It is designed to turn market evidence into reproducible experiments, compare strategies after costs, and enforce capital and risk constraints independently of any conversational AI.
+
+[![CI](https://github.com/heidi-dang/ai-quant/actions/workflows/ci.yml/badge.svg)](https://github.com/heidi-dang/ai-quant/actions/workflows/ci.yml)
+
+## Project status
+
+This project is under development. The current milestone is an offline research and simulation foundation, not a trading service. It has no exchange credentials, network order routes, or real-money execution. Live trading and release qualification remain disabled.
+
+The [V10.1 master roadmap](docs/MASTER_ROADMAP.md) defines the intended architecture, work packages, financial invariants, adversarial fixtures, and release gates. [Implementation status](docs/IMPLEMENTATION_STATUS.md) records what has actually been built and tested.
+
+## Design principles
+
+- Research first. Prefer simple, reproducible baselines to unvalidated models. Record uncertainty, data provenance, fees, and slippage.
+- Keep financial decisions independent of research models and chat interfaces. Missing, stale, or contradictory evidence must block new exposure.
+- Separate historical replay, local paper trading, exchange-hosted demo, and any future live environment. Never default to a live account.
+- Reserve capital before simulated execution. Use exact decimal arithmetic and explicit units.
+- Keep the local engine useful without an AI connection. The user remains responsible for real financial decisions.
+
+The proposed product integrates a locally authenticated web interface, independent research and risk services, and a narrowly scoped MCP research interface. Those components will be introduced only as their prerequisites are qualified.
+
+## Run the development checks
+
+Python 3.12 or 3.13 is required for the initial foundation. No third-party Python packages or exchange accounts are needed.
+
+```bash
+git clone https://github.com/heidi-dang/ai-quant.git
+cd ai-quant
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+The test suite is local and deterministic. Do not add API keys or real market-order tests to this repository.
+
+## Repository layout
+
+- `src/ai_quant/` — the initial Python domain and risk modules.
+- `tests/` — unit, financial-invariant and security regression tests.
+- `docs/` — architecture decisions, the roadmap and verified implementation status.
+- `.github/` — CI and contribution workflows.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
+## Scope and licence
+
+This software is experimental and is not financial advice. Results from a simulator do not establish future performance. No open-source licence has been selected yet; public visibility is not a grant of redistribution rights beyond the applicable platform terms.

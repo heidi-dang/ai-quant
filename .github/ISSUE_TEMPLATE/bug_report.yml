@@ -1,0 +1,19 @@
+name: Bug report
+description: Report a reproducible problem with the research or simulation foundation.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What happened?
+      description: Include the revision, expected behaviour, and a minimal synthetic reproduction.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Test results or relevant logs
+      description: Remove credentials, account identifiers and private market data.
+    validations:
+      required: false
