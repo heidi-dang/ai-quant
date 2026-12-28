@@ -21,10 +21,11 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "paper_backup_fixture"
 ADMITTER = "paper_backup_admitter"
+RECONCILED_ADMITTER = "paper_backup_reconciled_admitter"
 GROUPS = ("ai_quant_paper_mandate_admin", "ai_quant_paper_authorizer",
           "ai_quant_paper_admitter", "ai_quant_paper_position_recorder",
           "ai_quant_paper_reconciler", "ai_quant_paper_risk_reader",
-          "ai_quant_paper_recovery_recorder")
+          "ai_quant_paper_recovery_recorder", "ai_quant_paper_reconciled_admitter")
 
 # Explicit baseline, not a routine that silently applies later migrations.
 MIGRATIONS = (
@@ -33,6 +34,7 @@ MIGRATIONS = (
     "0006_paper_position_acquisition.sql", "0007_paper_bound_admission.sql",
     "0008_paper_locked_risk.sql", "0009_paper_fill_identity.sql",
     "0010_paper_risk_snapshot.sql", "0011_paper_recovery_journal.sql",
+    "0012_paper_reconciled_admission.sql",
 )
 REQUIRED = {
     "sleeves", "balances", "reservations", "settlements", "settlement_journal",
@@ -40,6 +42,7 @@ REQUIRED = {
     "authorizations", "authorization_consumptions", "authorization_receipts",
     "position_acquisitions", "position_balances", "bound_risk_receipts",
     "position_fill_identities", "risk_snapshots", "recovery_journal",
+    "reconciled_admission_receipts",
 }
 
 
@@ -165,10 +168,11 @@ class Cluster:
 
     def admission_login(self, enabled):
         flag = "LOGIN" if enabled else "NOLOGIN"
-        self.sql(f"CREATE ROLE {ADMITTER} {flag} INHERIT NOSUPERUSER NOCREATEDB "
-                 "NOCREATEROLE NOREPLICATION NOBYPASSRLS;"
-                 f"GRANT ai_quant_paper_admitter TO {ADMITTER} "
-                 "WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+        for login, capability in ((ADMITTER, GROUPS[2]), (RECONCILED_ADMITTER, GROUPS[7])):
+            self.sql(f"CREATE ROLE {login} {flag} INHERIT NOSUPERUSER NOCREATEDB "
+                     "NOCREATEROLE NOREPLICATION NOBYPASSRLS;"
+                     f"GRANT {capability} TO {login} "
+                     "WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
 
     def snapshot(self):
         relations = self.sql(
@@ -203,7 +207,9 @@ def seed(cluster):
     pending_statement = None
     unresolved_statement = None
     recovery_intent = None
-    for suffix in ("settled", "reserved", "unconsumed"):
+    reconciled_pending = None
+    reconciled_historical = None
+    for suffix in ("settled", "reserved", "unconsumed", "reconciled", "reconciled-unconsumed"):
         sleeve = "backup-" + suffix
         scope = Scope(sleeve, Environment.PAPER)
         cluster.sql("INSERT INTO paper_ledger.sleeves(environment,sleeve_id,opening_cash_aud,"
@@ -233,6 +239,41 @@ def seed(cluster):
                 f"{expiry},{commitment})") == "t", "Fixture authorization")
         consume = (f"SELECT paper_ledger.consume_bound_authorization('paper',{binding},"
                    f"1,1,{commitment},{literal(wire)})")
+        if suffix.startswith("reconciled"):
+            # The separately scoped 0012 path requires its own current snapshot
+            # after grant issuance; retain the legacy 0011 fixtures as controls.
+            state = json.loads(cluster.role_sql(GROUPS[4],
+                f"SELECT row_to_json(s)::text FROM paper_ledger.read_risk_state('paper',{literal(sleeve)}) s"))
+            require(state["complete"] is True, "Reconciled fixture ledger incomplete")
+            observed = cluster.sql("SELECT clock_timestamp()")
+            source_digest = canonical_hash({"kind": "backup-fixture-observation",
+                "scope": {"environment": "paper", "sleeve": sleeve},
+                "state_digest": state["state_digest"]})
+            snapshot_args = ",".join(map(literal,
+                (state["state_json"], state["state_digest"], source_digest)))
+            require(cluster.role_sql(GROUPS[4],
+                f"SELECT paper_ledger.record_risk_snapshot('paper',{literal(sleeve)},'backup-current',"
+                f"1,{state['state_revision']},{literal(observed)}::timestamptz,"
+                f"{literal(observed)}::timestamptz+interval '60 seconds',{snapshot_args},false,0)") == "t",
+                "Independent reconciled admission snapshot")
+            snapshot_digest = cluster.role_sql(GROUPS[5],
+                f"SELECT snapshot_digest FROM paper_ledger.risk_snapshots WHERE environment='paper' "
+                f"AND sleeve_id={literal(sleeve)} AND snapshot_id='backup-current'")
+            reconciled_consume = (f"SELECT paper_ledger.consume_reconciled_authorization('paper',{binding},"
+                f"1,1,{commitment},{literal(wire)},'backup-current',1,{state['state_revision']},"
+                f"{literal(snapshot_digest)})")
+            if suffix == "reconciled-unconsumed":
+                reconciled_pending = reconciled_consume
+            else:
+                require(cluster.sql(reconciled_consume, login=RECONCILED_ADMITTER) == "t",
+                        "Seeded actual reconciled admission")
+                require(cluster.sql(reconciled_consume, login=RECONCILED_ADMITTER) == "f",
+                        "Seeded reconciled historical replay")
+                require(cluster.role_sql(GROUPS[0],
+                    f"SELECT paper_ledger.revoke_mandate('paper',{literal(sleeve)},1,1)") == "t",
+                    "Revoke historical reconciled mandate")
+                reconciled_historical = reconciled_consume
+            continue
         if suffix == "unconsumed":
             pending_statement = consume
             continue
@@ -294,8 +335,10 @@ def seed(cluster):
              f"1,{state['state_revision']},{literal(observed)}::timestamptz,"
              f"{literal(observed)}::timestamptz+interval '60 seconds',{args},false,0)")=="t",
              "Fixture risk snapshot")
-    require(pending_statement is not None and unresolved_statement is not None and recovery_intent is not None, "Missing pending/recovery fixture")
-    return pending_statement, unresolved_statement, recovery_intent
+    require(all(item is not None for item in (pending_statement, unresolved_statement,
+            recovery_intent, reconciled_pending, reconciled_historical)),
+            "Missing legacy or reconciled pending/recovery fixture")
+    return pending_statement, unresolved_statement, recovery_intent, reconciled_pending, reconciled_historical
 
 
 def check_fixture():
@@ -322,12 +365,15 @@ def check_fixture():
             migration_hashes[name] = hashlib.sha256(raw).hexdigest()
             source.sql(raw.decode())
         source.admission_login(True)
-        pending, unresolved, recovery_intent = seed(source)
+        pending, unresolved, recovery_intent, reconciled_pending, reconciled_historical = seed(source)
         cutoff = source.sql("SELECT clock_timestamp()")
         expected = source.snapshot()
         for name in ("bound_risk_receipts", "settlements", "event_inbox", "position_acquisitions",
-                     "position_fill_identities", "authorization_consumptions", "risk_snapshots", "recovery_journal"):
+                     "position_fill_identities", "authorization_consumptions", "risk_snapshots", "recovery_journal",
+                     "reconciled_admission_receipts"):
             require(expected[name]["count"] > 0, f"Empty required seeded relation: {name}")
+        require(expected["reconciled_admission_receipts"]["count"] == 1,
+                "Expected one committed reconciled receipt before backup")
         before = source.sql("SELECT sleeve_id,available_cash_aud,reserved_cash_aud,"
                             "consumed_cash_aud,reservation_count FROM paper_ledger.balances ORDER BY sleeve_id")
         backup = source.root / "paper-archive.dump"
@@ -367,21 +413,25 @@ def check_fixture():
         # Archive ACLs reference the explicit NOLOGIN capability roles above.
         dest.run([client / "pg_restore", *dest.connection_args(OWNER),
                   "--exit-on-error", "--single-transaction", backup])
-        denied = dest.query(pending, login=ADMITTER, check=False)
-        require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
-                "Restored admission login unexpectedly enabled")
+        for login, statement in ((ADMITTER, pending), (RECONCILED_ADMITTER, reconciled_pending),
+                                 (RECONCILED_ADMITTER, reconciled_historical)):
+            denied = dest.query(statement, login=login, check=False)
+            require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
+                    "Restored admission login unexpectedly enabled")
         actual = dest.snapshot()
-        differing = dict(actual)
-        differing["balances"] = {"count": -1, "sha256": "0" * 64}
-        try:
-            reconciliation_gate(expected, differing)
-        except ValueError:
-            pass
-        else:
-            raise RuntimeError("Mismatched reconciliation unexpectedly accepted")
-        denied = dest.query(pending, login=ADMITTER, check=False)
-        require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
-                "Mismatched reconciliation did not leave admission fenced")
+        for relation in ("balances", "reconciled_admission_receipts"):
+            differing = dict(actual)
+            differing[relation] = {"count": -1, "sha256": "0" * 64}
+            try:
+                reconciliation_gate(expected, differing)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError(f"Mismatched {relation} reconciliation unexpectedly accepted")
+        for login, statement in ((ADMITTER, pending), (RECONCILED_ADMITTER, reconciled_pending)):
+            denied = dest.query(statement, login=login, check=False)
+            require(denied.returncode != 0 and "not permitted to log in" in denied.stderr,
+                    "Mismatched reconciliation did not leave both admission paths fenced")
         reconciliation_gate(expected, actual)
         from ai_quant.paper_recovery import RecoveryStatus, replay_recovery
         from ai_quant.recovery_wire import parse_recovery_event
@@ -393,6 +443,11 @@ def check_fixture():
         require(restored_recovery.status is RecoveryStatus.UNKNOWN and
             restored_recovery.retained_commitment_aud == Decimal("41") and not restored_recovery.can_resubmit,
             "Restored unresolved recovery state differs")
+        recovery_state = json.loads(dest.role_sql(GROUPS[4],
+            "SELECT row_to_json(s)::text FROM paper_ledger.read_risk_state('paper','backup-reserved') s"))
+        require(recovery_state["complete"] is False and
+            json.loads(recovery_state["state_json"])["recovery_journal"]["unresolved"] is True,
+            "Restored recovery journal must also block current ledger reconciliation")
         require(dest.sql("SELECT sleeve_id,available_cash_aud,reserved_cash_aud,"
                          "consumed_cash_aud,reservation_count FROM paper_ledger.balances ORDER BY sleeve_id")
                 == before, "Restored balances mismatch")
@@ -406,23 +461,44 @@ def check_fixture():
         }
         write_json(dest.root / "reconciliation-evidence.json", restore_evidence)
         # The gate is a test orchestration boundary, not a production recovery interlock.
-        dest.sql(f"ALTER ROLE {ADMITTER} LOGIN")
+        dest.sql(f"ALTER ROLE {ADMITTER} LOGIN; ALTER ROLE {RECONCILED_ADMITTER} LOGIN")
         gate_elapsed = time.monotonic() - start
-        denied=dest.query(unresolved,login=ADMITTER,check=False)
+        denied = dest.query(unresolved, login=ADMITTER, check=False)
         require(denied.returncode != 0 and "unresolved recovery journal" in denied.stderr,
                 "Reconciled restore must preserve unknown-sleeve admission fence")
-        require(dest.sql(pending, login=ADMITTER) == "t", "Post-reconciliation admission")
-        require(dest.sql(pending, login=ADMITTER) == "f", "Post-restore idempotency")
+        for login, statement in ((ADMITTER, reconciled_pending), (RECONCILED_ADMITTER, pending)):
+            denied = dest.query(statement, login=login, check=False)
+            require(denied.returncode != 0 and "permission denied" in denied.stderr,
+                    "Restored legacy/reconciled admission ACL separation differs")
+        require(dest.sql(reconciled_historical, login=RECONCILED_ADMITTER) == "f",
+                "Restored historical reconciled receipt must replay without reauthorization")
+        require(dest.snapshot() == actual,
+                "Historical reconciled replay or denied admission changed restored evidence")
+        require(dest.sql(pending, login=ADMITTER) == "t", "Post-reconciliation legacy admission")
+        require(dest.sql(pending, login=ADMITTER) == "f", "Post-restore legacy idempotency")
+        require(dest.sql(reconciled_pending, login=RECONCILED_ADMITTER) == "t",
+                "Post-reconciliation restricted 0012 admission")
+        require(dest.sql(reconciled_pending, login=RECONCILED_ADMITTER) == "f",
+                "Post-restore reconciled admission idempotency")
         rto = time.monotonic() - start
+        expected_count = actual["reconciled_admission_receipts"]["count"] + 1
+        require(dest.snapshot()["reconciled_admission_receipts"]["count"] == expected_count,
+                "Post-restore reconciled receipt count differs")
         write_json(dest.root / "restore-manifest.json", {
             **restore_evidence, "rto_seconds": rto, "gate_ready_seconds": gate_elapsed,
+            "restored_legacy_admission_fenced": True, "restored_reconciled_admission_fenced": True,
+            "restored_recovery_scope_unresolved": True, "restored_admission_acl_separation": True,
+            "historical_reconciled_replay_unchanged": True,
+            "post_restore_reconciled_admission_exactly_once": True,
+            "post_restore_reconciled_receipt_count": expected_count,
         })
         print(f"Reconciled {len(actual)} relations; exact balance/risk/position receipts match")
         print(f"Backup bytes={receipt['bytes']} sha256={receipt['sha256']}")
         print(f"Dump seconds={backup_elapsed:.6f}; gate-ready seconds={gate_elapsed:.6f}; "
               f"fixture RTO seconds={rto:.6f}; quiescent RPO lost committed transactions=0")
-        print("Unknown recovery journal restored and still fenced; independent reconciled sleeve admitted once" )
-        print("Admission denied before reconciliation; enabled only after exact evidence; retry idempotent")
+        print("Unknown recovery journal restored and still fenced; independent legacy and 0012 sleeves admitted once")
+        print("Historical reconciled receipt replay preserved all restored relation hashes")
+        print("Both admission logins fenced until exact reconciliation; role ACL separation preserved")
     finally:
         try:
             if dest is not None:

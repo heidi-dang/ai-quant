@@ -1,0 +1,122 @@
+{
+  "archive": {
+    "bytes": 228516,
+    "sha256": "ef0e33b0bd29167b74aacd3ea9ea2394238c582050293e0b961ea799493e0506"
+  },
+  "balances": "backup-reconciled|959|41|0|1\nbackup-reconciled-unconsumed|1000|0|0|0\nbackup-reserved|959|41|0|1\nbackup-settled|961.5|0|38.5|1\nbackup-unconsumed|1000|0|0|0",
+  "candidate": "a9d17684ab8ff1d6febd3d2fdcd27f26a435628e",
+  "dump_seconds": 0.07048241700249491,
+  "gate": "G17",
+  "gate_ready_seconds": 1.1828234729982796,
+  "historical_reconciled_replay_unchanged": true,
+  "idempotent_resumed_admission": true,
+  "migration_sha256": {
+    "0001_paper_ledger.sql": "e587db0ce35a7e751adbf18c492fb40a9349e9c19ce8087a209ba0808c7d1257",
+    "0002_paper_settlement.sql": "86e5ad3daafbc01a3c0f601dca8b76265f0cae3593f4958b4aa92c03b8d1d3f1",
+    "0003_paper_events.sql": "2756e5ab12bd59fd2362d3e7ebf2778498512999f72b18ea8bf589869174415e",
+    "0004_paper_authority.sql": "452ec09ea216ef04356d64c364cb113b4f41f32b4e730e96dd2971daf9341bee",
+    "0005_paper_event_replay_bound.sql": "9a1d0e4fdbe23f5defc470b2c0a6996c7bf4ce56714aea16c5d9af3fba4c3788",
+    "0006_paper_position_acquisition.sql": "0019eb79448d083c9f9301e1758e7f49731eaf6d6e4c25614f764d72a8fd31e4",
+    "0007_paper_bound_admission.sql": "b82e7b66db1305600a5de3e1d1873859bd1f973f7a3b8510c3510f88c5f02230",
+    "0008_paper_locked_risk.sql": "76e9ccb65bc3831c279445708f37473931b0179c326061898a735ed85bb1aaff",
+    "0009_paper_fill_identity.sql": "5671535950abc65d02d7f1b1d0a387079915eee3ef3918f671e1a81d35043447",
+    "0010_paper_risk_snapshot.sql": "229da1fa29c06022e74fc546a48b4e9cf71440e93164ae807ed415da6cbd7c03",
+    "0011_paper_recovery_journal.sql": "02fcd4a65f431f58056d4349eb8b633df03fb6458dbd6daa9c98605d9520a560",
+    "0012_paper_reconciled_admission.sql": "9c7797edd600689a440117bbc4a5a85d837cad3f265d7b251c76e7cefd6f69bc"
+  },
+  "post_restore_reconciled_admission_exactly_once": true,
+  "post_restore_reconciled_receipt_count": 2,
+  "postgres": "16.16",
+  "reconciled_before_entry": true,
+  "restored_admission_acl_separation": true,
+  "restored_legacy_admission_fenced": true,
+  "restored_reconciled_admission_fenced": true,
+  "restored_recovery_scope_unresolved": true,
+  "result": "pass",
+  "rpo_lost_committed_transactions": 0,
+  "rto_seconds": 1.4255555959971389,
+  "scope": "synthetic local paper quiescent backup, reconciled admission and unresolved recovery fixture only",
+  "snapshots": {
+    "authority_state": {
+      "count": 5,
+      "sha256": "1ba841452fc64d17cf49e61c45051fcdd43a495572f4e47c0d2cea655fe6de59"
+    },
+    "authorization_consumptions": {
+      "count": 3,
+      "sha256": "a60315013eb11f1ddca5ba302f599e56a35f0b4d03256a385b7940f391163bfa"
+    },
+    "authorization_receipts": {
+      "count": 3,
+      "sha256": "983f70b6e96c5ef026fcaa3194b6aa1cf312da145fbbdff0812ac04b08ae877c"
+    },
+    "authorizations": {
+      "count": 6,
+      "sha256": "76f47827defe4cf019060c071bdf474f15b9612a0b6ca575f2960edd553c5ca9"
+    },
+    "balances": {
+      "count": 5,
+      "sha256": "d321f07053af31822458ee629314cb53d4d6b8eaa26253f58cca00a1fcf804bd"
+    },
+    "bound_risk_receipts": {
+      "count": 3,
+      "sha256": "13e148714ac16f05271017d6736651d4fca0f3a9b6aa0b1f26987cd2076e0e97"
+    },
+    "event_inbox": {
+      "count": 2,
+      "sha256": "8fc6a2ff4f4c01f346400d20f7ff356332c33571d21a62aff5ecb4dfaeba5a2e"
+    },
+    "mandate_revocations": {
+      "count": 1,
+      "sha256": "46b881ea4c6a7b53e23e753e22e299075b7b3bba27fbcda1b25e8cdd7ef76c8f"
+    },
+    "mandates": {
+      "count": 5,
+      "sha256": "7dbccef86d0dc1e64e5da58e445c4b34af81434c5972d9d4f170e403d9c607b9"
+    },
+    "position_acquisitions": {
+      "count": 1,
+      "sha256": "ac34dde5dbcb7e741310a373a661263f8fb8f86980d5113199b24f7913b77618"
+    },
+    "position_balances": {
+      "count": 1,
+      "sha256": "253bd1c5f990306798f7facfa47c90cf217bf01f511c2b6888262546abe91e58"
+    },
+    "position_fill_identities": {
+      "count": 1,
+      "sha256": "8947c5662e8ed76a54bdb9ae5a006db77227db27220965452d773879345466d0"
+    },
+    "reconciled_admission_receipts": {
+      "count": 1,
+      "sha256": "54520f2754cf54aead3e485d8ab5c9d39fb0f29e145a45a9d835368d856a6836"
+    },
+    "recovery_journal": {
+      "count": 1,
+      "sha256": "b0819f6a71c73fdaaaf55a723501e870dfd07d17b23b08893439d55bc742561d"
+    },
+    "reservations": {
+      "count": 3,
+      "sha256": "aaec62de4df11b7c316581fb3791b512a186667bdee9b907ac1b105fbf0ed642"
+    },
+    "risk_snapshots": {
+      "count": 3,
+      "sha256": "39930102ee936ee0b6b7c1b6b9124668321cbd12e4e722f2751b84de8e9ee0f0"
+    },
+    "settlement_journal": {
+      "count": 3,
+      "sha256": "0653889cdfc2662bb18cf55f8a6d8a8b3cede02dceed883414a3a2464b7170f0"
+    },
+    "settlements": {
+      "count": 1,
+      "sha256": "352a93f11860c9c60cf9a0ded449e726b35cff88dbda9235ba9856f7ca9d3874"
+    },
+    "sleeves": {
+      "count": 5,
+      "sha256": "00cb36aa1246b8a1176a3d4ce6fc2dffd65cd43f8716a4b636d5e4bf4ad9639d"
+    }
+  },
+  "source_and_restore_stopped": true,
+  "source_cutoff": "2026-12-28 11:34:05.712005+00",
+  "tampered_and_truncated_refused": true,
+  "unknown_retained_commitment_aud": "41",
+  "unknown_sleeve_remained_fenced": true
+}

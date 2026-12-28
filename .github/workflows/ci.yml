@@ -78,8 +78,8 @@ jobs:
           echo "PG_SHAREDIR=$share" >> "$GITHUB_ENV"
           echo "PG_TEST_PSQL=$bin/psql" >> "$GITHUB_ENV"
           echo "PG_CLIENT_BINDIR=$bin" >> "$GITHUB_ENV"
-      - name: Verify isolated ledger, event, authority, position and risk snapshot migrations with restart recovery
-        run: bash scripts/test_paper_risk_snapshot.sh
+      - name: Verify isolated ledger, event, authority, position, risk snapshot and reconciled admission migrations with restart recovery
+        run: bash scripts/test_paper_reconciled_admission.sh
       - name: Verify research isolation and database privilege boundaries
         run: python scripts/check_paper_isolation.py --require-kernel --postgres
       - name: Verify SCRAM-authenticated paper authority roles
