@@ -367,6 +367,20 @@ class RoadmapEvidenceTests(unittest.TestCase):
         self.assertIn("server stopped",(root/"stop.log").read_text())
 
 
+    def test_reconciled_admission_concurrency_receipt(self):
+        raw = (DOCS/"evidence/G11-PAPER-S08-20261228.json").read_bytes()
+        receipt = validate_receipt(raw, migration_bytes(12))
+        self.assertIs(receipt["reconciled_admission_mode"], True)
+        old = validate_receipt((DOCS/"evidence/G11-PAPER-S07-20261228.json").read_bytes(), migration_bytes(11))
+        self.assertEqual(receipt["case_evidence_sha256"], old["case_evidence_sha256"])
+        invalid = json.loads(raw)
+        for value in (False, 1, None):
+            with self.assertRaises(EvidenceError):
+                validate_receipt(json.dumps(invalid | {"reconciled_admission_mode":value}).encode(), migration_bytes(12))
+        invalid.pop("reconciled_admission_mode")
+        with self.assertRaises(EvidenceError):
+            validate_receipt(json.dumps(invalid).encode(), migration_bytes(12))
+
     def test_current_concurrency_and_recovery_receipts(self):
         rerun = validate_receipt((DOCS/"evidence/G11-PAPER-S07-20261228.json").read_bytes(), migration_bytes(11))
         prior = validate_receipt(RECEIPT.read_bytes(), migration_bytes())
