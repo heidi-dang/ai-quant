@@ -275,3 +275,43 @@ class SizingTests(unittest.TestCase):
         self.assertIn(SizingConstraint.GROUP_PLANNED_LOSS, result.next_lot_constraints)
         next_qty = Fraction(result.quantity_base) + Fraction(1, 100000000)
         self.assertGreater(next_qty * 2 + ceil8(next_qty * Fraction(1, 5)), 10)
+
+
+class SizingAdditionalEdgeTests(unittest.TestCase):
+    def test_invalid_explicit_identity_scope_probability_and_expiry(self):
+        from ai_quant.domain import Environment, Scope
+
+        for changes, diagnostic in (
+            ({"schema_version": True}, "schema version"),
+            ({"scope": Scope("fixture", Environment.DEMO)}, "paper sizing scope"),
+            ({"proposal_id": ""}, "sizing identity"),
+            ({"order_id": "space id"}, "sizing identity"),
+            ({"venue": "other-venue"}, "synthetic fixture namespace"),
+            ({"symbol": "AUD/AUD"}, "distinct base assets"),
+            ({"symbol": None}, "distinct base assets"),
+            ({"win_probability": D("1.01")}, "probability input"),
+            ({"expires_at": T}, "expiry must follow"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, diagnostic):
+                replace(REQUEST, **changes)
+        with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
+            size(expected_snapshot_digest="not-a-digest")
+        with self.assertRaisesRegex(TypeError, "Validated synthetic sizing domain"):
+            size(mandate=None)
+
+    def test_cost_bounds_and_unrepresentable_total_never_size_up(self):
+        for entry, exit_ in ((True, 1), (10001, 0), (0, -1)):
+            with self.subTest(entry=entry, exit=exit_), self.assertRaisesRegex(
+                    ValueError, "whole basis points"):
+                SizingCostModel(entry, exit_, D("1"), D("0"))
+        with self.assertRaisesRegex(ValueError, "positive prospective cost"):
+            SizingCostModel(0, 0, D("0"), D("0"))
+        # Each supplied cost is within the domain, but even at one lot their
+        # rounded sum exceeds the exact nonnegative cash representation bound.
+        request = replace(REQUEST, costs=SizingCostModel(10000, 10000, D("1000000000000"), D("1")))
+        result = size(request)
+        self.assertEqual(result.status, SizingStatus.NO_FEASIBLE_SIZE)
+        self.assertEqual(result.reasons, (SizingReason.NO_FEASIBLE_LOT,))
+        self.assertEqual(result.next_lot_constraints, (SizingConstraint.COST_DOMAIN,))
+        self.assertIsNone(result.quantity_base)
+        self.assertFalse(result.actionable)

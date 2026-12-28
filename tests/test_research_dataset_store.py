@@ -256,3 +256,79 @@ class DatasetStoreTests(unittest.TestCase):
         self.assertTrue((self.root / self.evidence.sha256).is_dir())
         self.assertEqual(self.publish(), self.pub)
         self.assertEqual(self.read()[0][1], PAYLOAD)
+
+    def test_malformed_declared_identity_access_and_payload_rejected(self):
+        with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
+            DatasetPublication("not-a-digest", self.auth.checked_at, self.pub.lineage_sha256)
+        for malformed in ([self.auth.lineage[0]], ("node",)):
+            with self.assertRaisesRegex(DatasetStoreError, "immutable lineage graph"):
+                lineage_sha256(malformed)
+        for changes, diagnostic in (
+            ({"current_rights": None}, "current synthetic manifest rights"),
+            ({"lineage": list(self.auth.lineage)}, "Immutable current lineage"),
+            ({"source_rights": list(self.auth.source_rights)}, "Immutable current lineage"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(TypeError, diagnostic):
+                replace(self.auth, **changes)
+        with self.assertRaisesRegex(TypeError, "private fixture directory"):
+            ResearchDatasetStore(str(self.root))
+        with self.assertRaisesRegex(DatasetStoreError, "immutable manifest"):
+            self.store.publish(None, self.pub, self.payloads,
+                               expected_publication_sha256=self.pub.sha256, access=self.auth)
+        for supplied, diagnostic in (
+            (list(self.payloads), "immutable partition payload tuple"),
+            ((), "immutable partition payload tuple"),
+            (((self.payloads[0][0],),), "Invalid partition payload"),
+            (([self.payloads[0][0], PAYLOAD],), "Invalid partition payload"),
+        ):
+            with self.subTest(supplied=supplied), self.assertRaisesRegex(DatasetStoreError, diagnostic):
+                self.store.publish(self.evidence, self.pub, supplied,
+                                   expected_publication_sha256=self.pub.sha256, access=self.auth)
+        self.assertFalse((self.root / self.evidence.sha256).exists())
+        self.assertEqual(self.publish(), self.pub)
+
+    def test_metadata_mode_size_hardlink_and_unsafe_store_lock_fail_closed(self):
+        lock = self.root / ".dataset-store.lock"
+        lock.write_bytes(b"")
+        lock.chmod(0o644)
+        with self.assertRaisesRegex(DatasetStoreError, "Invalid private store lock"):
+            self.publish()
+        self.assertFalse((self.root / self.evidence.sha256).exists())
+        lock.chmod(0o600)
+        self.publish()
+        metadata = self.root / self.evidence.sha256 / "manifest.json"
+        original = metadata.read_bytes()
+        metadata.chmod(0o644)
+        with self.assertRaisesRegex(DatasetStoreError, "exact private regular file"):
+            self.read()
+        metadata.chmod(0o600)
+        metadata.write_bytes(original + b"x")
+        with self.assertRaisesRegex(DatasetStoreError, "exact private regular file"):
+            self.read()
+        metadata.write_bytes(original)
+        metadata.chmod(0o400)
+        alias = self.root / "owned-metadata-hardlink"
+        os.link(metadata, alias)
+        with self.assertRaisesRegex(DatasetStoreError, "exact private regular file"):
+            self.read()
+        alias.unlink()
+        self.assertEqual(self.read()[0][1], PAYLOAD)
+
+    def test_two_partitions_share_private_parent_and_manifest_node_is_required(self):
+        evidence = manifest(partition("shared/first.jsonl"), partition("shared/second.jsonl"))
+        auth = access(evidence)
+        pub = DatasetPublication(evidence.sha256, auth.checked_at, lineage_sha256(auth.lineage))
+        payloads = tuple((part.relative_path, PAYLOAD) for part in evidence.partitions)
+        self.store.publish(evidence, pub, payloads, expected_publication_sha256=pub.sha256,
+                           access=auth)
+        self.assertEqual(self.store.read(evidence, pub, expected_publication_sha256=pub.sha256,
+                                         access=auth),
+                         tuple((part, PAYLOAD) for part in evidence.partitions))
+        valid_other_graph = (replace(self.auth.lineage[0], artifact_id="unrelated"),)
+        missing = replace(self.auth, lineage=valid_other_graph)
+        pin = replace(self.pub, lineage_sha256=lineage_sha256(missing.lineage))
+        with self.assertRaisesRegex(DatasetStoreError, "manifest identity must be a lineage artifact"):
+            self.store.publish(self.evidence, pin, self.payloads,
+                               expected_publication_sha256=pin.sha256, access=missing)
+        self.assertFalse((self.root / self.evidence.sha256).exists())
+        self.assertEqual(self.publish(), self.pub)
