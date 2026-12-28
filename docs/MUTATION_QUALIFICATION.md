@@ -60,3 +60,7 @@ Three harness tests passed. This is 12/12 of the **curated matrix**, not a
 global mutation score, full critical catalogue, or G20 acceptance. The original
 90% overall line and 95% critical branch targets and independent fixture
 requirements remain unchanged.
+
+## Integrated Sprint 11 requalification
+
+All twelve reviewed mutations passed the intended-assertion checks again against source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e`. The original committed source remained unchanged. The private canonical receipt SHA-256 is `d5ccce6588ff94c95573ad2fccae06eb7b05a8f30c081cc9052ec8aa75dfa9de`. Rerun the same harness with this exact candidate to reproduce the matrix; elapsed time is an observation and may vary. This does not establish a global mutation score or qualify G20 in full.
