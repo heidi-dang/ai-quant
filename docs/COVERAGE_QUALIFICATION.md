@@ -200,3 +200,15 @@ Exact source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e` adds the 
 | Critical branches | 4,629 / 4,802 | 96.40% |
 
 Both numeric thresholds passed. The final instrumented run found 1,082 methods, 962 passed, zero failures or errors, and 120 explicit skips. As designed, the harness returned exit 1 because the separate opt-in methods were not all instrumented. The separate offline/retained evidence run passed 927 methods, with 155 opt-ins separately covered by the unchanged 115 SQL migration methods, 37 actual driver methods and three G11 methods. The exact hosted offline discovery command also passed, with 157 skips including two private retained-artifact tests. Compile and diff checks passed. Twelve reviewed synthetic mutants were killed at their intended regression assertions. No source exclusions, adjusted thresholds or globally representative mutation score are claimed. G20 remains partial pending the full invariant catalogue and independent release qualification.
+
+## Integrated Sprint 12 remeasurement
+
+Exact source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09` extends the critical inventory to thirteen new synthetic research and interface contracts, including complete matched trial evidence, independent validation, outcome learning, counterfactual evidence and read-only projections. All application files remain in the overall denominator. Coverage.py 7.10.7 on CPython 3.12.3 instrumented both isolated PostgreSQL 16.16 driver fixtures and all enabled Python tests, including the complete 1,000-slot competition retention case.
+
+| Metric | Covered / total | Result |
+|---|---:|---:|
+| Overall lines | 18,612 / 18,875 | 98.61% |
+| All branches | 6,501 / 6,750 | 96.31% |
+| Critical branches | 6,036 / 6,226 | 96.95% |
+
+Both numeric thresholds passed. The instrumented run found 1,280 methods, 1,160 passed, zero failures or errors, and 120 explicit skips. Harness exit 1 represents the separately executed opt-ins, not a test failure or numerical threshold failure. The offline/retained evidence run passed 1,125 methods; the unchanged 115 actual migration methods, 37 actual driver methods, and three G11 methods account for the remaining 155. Twelve reviewed mutations were killed at their intended assertions. Compile and diff checks passed. No source was excluded and G20 still requires the full independent invariant/mutation catalogue.
