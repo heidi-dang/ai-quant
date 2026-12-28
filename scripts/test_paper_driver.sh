@@ -58,4 +58,11 @@ sha256sum "$root"/wheels/*.whl | tee "$root/wheel-hashes.txt"
 started=1
 "${clean[@]}" "PSYCOPG_IMPL=python" "$venv" -I "$repo/scripts/smoke_paper_driver.py" "$root/socket" 2>&1 | tee "$root/smoke.log"
 "${clean[@]}" "PSYCOPG_IMPL=python" "AI_QUANT_DRIVER_TEST_ROOT=$root" "PYTHONPATH=$repo/src" \
-    "$venv" -m unittest tests.integration.test_paper_workflow tests.integration.test_paper_authorized tests.test_sprint05_adversarial.Sprint05AuthorizedDriverTests -v 2>&1 | tee "$root/workflow.log"
+    "$venv" -m unittest tests.integration.test_paper_workflow tests.integration.test_paper_authorized tests.test_sprint05_adversarial.Sprint05AuthorizedDriverTests tests.test_sprint06_adversarial.Sprint06BoundSQLTests -v 2>&1 | tee "$root/workflow.log"
+
+# A full seeded concurrency qualification reuses the hash-verified driver.
+# Only the explicit CI qualification step requests the 10,000-case run.
+if [[ ${AI_QUANT_REQUIRE_G11:-0} == 1 ]]; then
+    PYTHON_TEST_BIN="$venv" AI_QUANT_G11_CASES=10000 AI_QUANT_G11_SEED=20261228 \
+        AI_QUANT_G11_LANES=8 bash "$repo/scripts/test_paper_atomic_concurrency.sh"
+fi

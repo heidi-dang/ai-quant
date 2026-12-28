@@ -32,7 +32,7 @@ class PaperAuthorizedWorkflowTests(unittest.TestCase):
             conn.execute("CREATE DATABASE ai_quant_paper_authority_fixture")
         with cls.connect() as conn:
             root = Path(__file__).resolve().parents[2] / "database/migrations"
-            for path in sorted(root.glob("000[1-7]_*.sql")):
+            for path in sorted(root.glob("000[1-9]_*.sql")):
                 conn.execute(path.read_text())
             for suffix, role in (
                 ("admin", "ai_quant_paper_mandate_admin"),

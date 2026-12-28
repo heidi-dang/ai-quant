@@ -134,7 +134,8 @@ def check_fixture():
         for filename in ("0001_paper_ledger.sql", "0002_paper_settlement.sql",
                          "0003_paper_events.sql", "0004_paper_authority.sql",
                          "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
-                         "0007_paper_bound_admission.sql"):
+                         "0007_paper_bound_admission.sql", "0008_paper_locked_risk.sql",
+                         "0009_paper_fill_identity.sql"):
             sql = (ROOT / "database" / "migrations" / filename).read_text()
             need_success(query(sql, OWNER, owner_file), f"Migration {filename}")
         # Separate test-only logins inherit exactly one group role, no SET/admin option.
@@ -222,6 +223,8 @@ def check_fixture():
             (ADMITTER, actual_activate), (ADMITTER, actual_authorize), (ADMITTER, REVOKE),
             (ADMIN, actual_authorize), (ADMIN, actual_consume), (AUTHORIZER, actual_activate),
             (AUTHORIZER, actual_consume), (ADMITTER, CONSUME),
+            (ADMITTER, actual_consume.replace("consume_bound_authorization(", "consume_bound_authorization_pre_risk(")),
+            (ADMITTER, "SELECT * FROM paper_ledger.bound_risk_receipts"),
             (ADMITTER, "SELECT paper_ledger.reserve('paper','auth-fixture','bypass',repeat('b',64),1)"),
             (ADMITTER, "UPDATE paper_ledger.sleeves SET reserved_cash_aud=0"),
             (RESEARCH, "SELECT * FROM paper_ledger.authorization_receipts"),

@@ -1,0 +1,97 @@
+{
+  "accepted_per_case": {
+    "0": 3341,
+    "1": 6659
+  },
+  "accepted_reservations": 6659,
+  "candidate": "8a0a5b1465ef7b02c2d891e9a33649aa1193b90c",
+  "case_evidence_sha256": {
+    "cases-lane-00.jsonl": "d8894b43f83b6024fb4f26cdc3b920f784a30ad084e6a1c9a00babc939034613",
+    "cases-lane-01.jsonl": "197745107b54515a68874f51ae4630a4e2c92fd6694b29fb5e4f92db58978478",
+    "cases-lane-02.jsonl": "5755c36bdf041738ff19214e433a9f0d10a68670b0bc75cc9357d3904746500e",
+    "cases-lane-03.jsonl": "f7889682a48a724424181d8cedf9771d263cc619094e18ae72b0b110eb3c56da",
+    "cases-lane-04.jsonl": "44e7966328c381c6f556bf9f529f537da1473dfaa8d742bbdbcb6dac3cd49239",
+    "cases-lane-05.jsonl": "aeb5bfb5cf35337387552e881c3d7e466b2860c7914220be3363b372e3640092",
+    "cases-lane-06.jsonl": "7e26b56a8e074a5fab13fd5d321615552cd12ba27e47ce0fb2607a11ea463282",
+    "cases-lane-07.jsonl": "1bab1ac5c08b49da73857cf18a2f300f3aadb7f943c020120cc032b839815814"
+  },
+  "cases_per_second": 106.598,
+  "distinct_cases": 10000,
+  "duplicate_effects": 0,
+  "elapsed_seconds": 93.81,
+  "f11": [
+    {
+      "available": 200,
+      "duplicate_replay": true,
+      "loser": "B",
+      "reserved": 300,
+      "wait_observed": true,
+      "winner": "A"
+    },
+    {
+      "available": 200,
+      "duplicate_replay": true,
+      "loser": "A",
+      "reserved": 300,
+      "wait_observed": true,
+      "winner": "B"
+    }
+  ],
+  "finished_utc": "2026-12-28T10:59:25Z",
+  "gate": "G11",
+  "isolation": [
+    {
+      "isolation": "REPEATABLE READ",
+      "reservation_after_revocation": false,
+      "serialization_sqlstate": "40001"
+    },
+    {
+      "isolation": "SERIALIZABLE",
+      "reservation_after_revocation": false,
+      "serialization_sqlstate": "40001"
+    }
+  ],
+  "lanes": 8,
+  "migration_sha256": {
+    "0001_paper_ledger.sql": "e587db0ce35a7e751adbf18c492fb40a9349e9c19ce8087a209ba0808c7d1257",
+    "0002_paper_settlement.sql": "86e5ad3daafbc01a3c0f601dca8b76265f0cae3593f4958b4aa92c03b8d1d3f1",
+    "0003_paper_events.sql": "2756e5ab12bd59fd2362d3e7ebf2778498512999f72b18ea8bf589869174415e",
+    "0004_paper_authority.sql": "452ec09ea216ef04356d64c364cb113b4f41f32b4e730e96dd2971daf9341bee",
+    "0005_paper_event_replay_bound.sql": "9a1d0e4fdbe23f5defc470b2c0a6996c7bf4ce56714aea16c5d9af3fba4c3788",
+    "0006_paper_position_acquisition.sql": "0019eb79448d083c9f9301e1758e7f49731eaf6d6e4c25614f764d72a8fd31e4",
+    "0007_paper_bound_admission.sql": "b82e7b66db1305600a5de3e1d1873859bd1f973f7a3b8510c3510f88c5f02230",
+    "0008_paper_locked_risk.sql": "76e9ccb65bc3831c279445708f37473931b0179c326061898a735ed85bb1aaff",
+    "0009_paper_fill_identity.sql": "5671535950abc65d02d7f1b1d0a387079915eee3ef3918f671e1a81d35043447"
+  },
+  "observed_lock_distribution": {
+    "A>B": 1629,
+    "A>R": 1652,
+    "B>A": 1672,
+    "B>R": 1706,
+    "R>A": 1683,
+    "R>B": 1658
+  },
+  "overspend": 0,
+  "package": "WP35",
+  "postgres": "16.16",
+  "postgres_isolation": "read committed",
+  "private_cluster_shutdown_verified": true,
+  "psycopg": "3.3.11",
+  "python": "3.12.3",
+  "qualification_at_least_10000": true,
+  "replays_checked": 20000,
+  "result": "pass",
+  "schedule_distribution": {
+    "ABR": 1629,
+    "ARB": 1652,
+    "BAR": 1672,
+    "BRA": 1706,
+    "RAB": 1683,
+    "RBA": 1658
+  },
+  "scope": "synthetic local paper reservations and revocations only",
+  "seed": 20261228,
+  "sql_oracle_mismatches": 0,
+  "started_utc": "2026-12-28T10:57:49Z",
+  "strict_snapshot_mode": true
+}

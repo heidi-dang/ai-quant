@@ -83,7 +83,9 @@ jobs:
         run: python scripts/check_paper_isolation.py --require-kernel --postgres
       - name: Verify SCRAM-authenticated paper authority roles
         run: python scripts/check_paper_role_auth.py --postgres
-      - name: Verify hash-locked driver and complete paper transaction (Python 3.12)
+      - name: Verify hash-locked driver, paper transaction and G11 concurrency (Python 3.12)
+        env:
+          AI_QUANT_REQUIRE_G11: "1"
         run: bash scripts/test_paper_driver.sh
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
