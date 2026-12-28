@@ -53,14 +53,44 @@ MATRIX = (
         b"self.net_pnl_aud > 0", b"self.net_pnl_aud >= 0",
         "tests.test_research_metrics.ResearchMetricsTests.test_exact_zero_net_is_not_a_win",
         'self.assertFalse(tied.won)', "True is not false"),
+    Mutation("bootstrap-count-raw-fills-as-block-support", "research_uncertainty.py",
+        b"length, filled // length)", b"length, filled)",
+        "tests.test_research_uncertainty.ResearchUncertaintyTests.test_independent_moving_block_percentile_oracle",
+        "self.assertEqual(result.training.effective_support_proxy, 2)", "4 != 2"),
+    Mutation("bootstrap-upper-endpoint-round-down", "research_uncertainty.py",
+        b'_rounded(upper, "up")', b'_rounded(upper, "down")',
+        "tests.test_research_uncertainty.ResearchUncertaintyTests.test_exact_outward_rounding_of_fractional_endpoints",
+        'self.assertEqual(result.validation.upper, Decimal("0.666666666667"))', "0.666666666667"),
+    Mutation("trial-omit-declared-multiplicity", "research_trial_control.py",
+        b"adjusted = min(Fraction(1), p * len(plan.candidates))",
+        b"adjusted = min(Fraction(1), p)",
+        "tests.test_research_trial_control.TrialControlTests.test_all_declared_trials_count_including_failure_and_no_trade",
+        "self.assertEqual(state.selection.assessments[0].adjusted_p,Fraction(3,4))", "Fraction(3, 4)"),
+    Mutation("trial-wrong-paired-mean-denominator", "research_trial_control.py",
+        b"mean = sum(deltas, Fraction(0))/len(deltas)",
+        b"mean = sum(deltas, Fraction(0))/max(1, len(deltas)-1)",
+        "tests.test_research_trial_control.TrialControlTests.test_tied_pairs_and_predeclared_nonzero_support_abstain",
+        "self.assertEqual(assessment.mean_advantage_aud,Fraction(1))", "Fraction(1, 1)"),
+    Mutation("breaker-drawdown-wrong-equity-denominator", "paper_breakers.py",
+        b"dd=_pct(draw,hwm)", b"dd=_pct(draw,value)",
+        "tests.test_paper_breakers.BreakerTests.test_f51_eleven_percent_drawdown_latches_and_reduction_review_remains_available",
+        'self.assertEqual(result.metrics.drawdown_pct, D("11"))', "Decimal('11')"),
+    Mutation("breaker-double-count-incremental-planned-risk", "paper_breakers.py",
+        b"loss=max(ZERO,-realized + max(ZERO,-unrealized)) + extra",
+        b"loss=max(ZERO,-realized + max(ZERO,-unrealized)) + extra + extra",
+        "tests.test_paper_breakers.BreakerTests.test_incremental_open_risk_and_candidate_budget_not_counted_twice",
+        'self.assertEqual(result.metrics.daily_deterioration_aud, D("20"))', "Decimal('20')"),
 )
 
 # Only these synthetic test modules and their pure fixture helper are copied.
 TEST_FILES = {"tests/__init__.py", "tests/test_research_baseline.py",
               "tests/test_research_depth_cost.py", "tests/test_research_indicators.py",
-              "tests/test_research_metrics.py", "tests/test_paper_orderbook.py"}
+              "tests/test_research_metrics.py", "tests/test_paper_orderbook.py",
+              "tests/test_research_uncertainty.py", "tests/test_research_trial_control.py",
+              "tests/test_research_validation.py", "tests/test_paper_breakers.py"}
 ALLOWED_MUTATIONS = {"research_baseline.py", "research_depth_cost.py",
-                     "research_indicators.py", "research_metrics.py"}
+                     "research_indicators.py", "research_metrics.py",
+                     "research_uncertainty.py", "research_trial_control.py", "paper_breakers.py"}
 
 
 def digest(data):
@@ -117,10 +147,11 @@ class Result(unittest.TestResult):
     def addFailure(self, test, err):
         super().addFailure(test, err)
         testcase = root / (target.split(".")[0] + "/" + target.split(".")[1] + ".py")
-        frames = [frame.line for frame in traceback.extract_tb(err[2])
+        frames = [frame for frame in traceback.extract_tb(err[2])
                   if pathlib.Path(frame.filename).resolve() == testcase and frame.line]
         self.evidence = {"failure_type": err[0].__name__, "failure_message": str(err[1]),
-                         "assertions": frames}
+                         "assertions": [frame.line for frame in frames],
+                         "assertion_lines": [frame.lineno for frame in frames]}
 suite = unittest.defaultTestLoader.loadTestsFromName(target)
 result = Result()
 suite.run(result)
@@ -129,16 +160,24 @@ expected = root/"src"/"ai_quant"/module
 loaded_hash = None
 if loaded is not None and pathlib.Path(loaded.__file__).resolve() == expected:
     loaded_hash = hashlib.sha256(expected.read_bytes()).hexdigest()
+test_module = ".".join(target.split(".")[:2])
+loaded_test = sys.modules.get(test_module)
+expected_test = root.joinpath(*test_module.split(".")).with_suffix(".py")
+test_hash = None
+if loaded_test is not None and pathlib.Path(loaded_test.__file__).resolve() == expected_test:
+    test_hash = hashlib.sha256(expected_test.read_bytes()).hexdigest()
 print(json.dumps({"run":result.testsRun,"failures":len(result.failures),
                   "errors":len(result.errors),"skips":len(result.skipped),
                   "expected_failures":len(result.expectedFailures),
                   "unexpected_successes":len(result.unexpectedSuccesses),
-                  "loaded_sha256":loaded_hash, **result.evidence}))
+                  "loaded_sha256":loaded_hash, "loaded_test_sha256":test_hash, **result.evidence}))
 """
 
 
 def run_regression(root, item, source_sha):
     env = {"PATH": os.defpath, "HOME": str(root), "LC_ALL": "C"}
+    test_path = root.joinpath(*item.regression.split(".")[:2]).with_suffix(".py")
+    test_sha = digest(test_path.read_bytes())
     try:
         result = subprocess.run([sys.executable, "-I", "-c", RUNNER, str(root),
                                  item.regression, item.module],
@@ -146,8 +185,8 @@ def run_regression(root, item, source_sha):
         if result.returncode != 0:
             return {"runner_failure": True, "exit_code": result.returncode}
         receipt = json.loads(result.stdout)
-        if receipt.get("loaded_sha256") != source_sha:
-            return {"runner_failure": True, "reason": "wrong or absent target import"}
+        if receipt.get("loaded_sha256") != source_sha or receipt.get("loaded_test_sha256") != test_sha:
+            return {"runner_failure": True, "reason": "wrong or absent target/test import"}
         return receipt
     except (subprocess.TimeoutExpired, json.JSONDecodeError):
         return {"runner_failure": True}

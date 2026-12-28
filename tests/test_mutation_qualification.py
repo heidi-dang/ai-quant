@@ -1,6 +1,7 @@
 import unittest
 
-from scripts.check_mutation_qualification import mutate, qualifies_failure, Mutation
+from scripts.check_mutation_qualification import (ALLOWED_MUTATIONS, MATRIX, TEST_FILES,
+                                                   mutate, qualifies_failure, Mutation)
 
 
 class MutationQualificationTests(unittest.TestCase):
@@ -21,3 +22,10 @@ class MutationQualificationTests(unittest.TestCase):
                        {"failure_type": "ImportError"}, {"failure_message": "unrelated"},
                        {"assertions": ["self.assertEqual(other, 2)"]}):
             self.assertFalse(qualifies_failure(item, dict(good, **change)))
+
+    def test_curated_matrix_has_unique_synthetic_targets_and_matching_tests(self):
+        self.assertEqual(len({case.name for case in MATRIX}), len(MATRIX))
+        self.assertEqual(len(MATRIX), 12)
+        self.assertEqual({case.module for case in MATRIX}, ALLOWED_MUTATIONS)
+        for case in MATRIX:
+            self.assertIn("/".join(case.regression.split(".")[:2]) + ".py", TEST_FILES)
