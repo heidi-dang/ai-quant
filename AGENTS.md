@@ -12,6 +12,8 @@ Follow the dependency order in the roadmap. Build the financial and isolation fo
 
 The first practical milestone is a complete offline paper trade: reproducible market input, proposal, independent risk decision, durable capital reservation, simulated fill, accounting, reconciliation and a performance report.
 
+The final product is intended to work with real markets, not remain a synthetic simulator. Qualify actual market-data ingestion, venue-specific connectivity, historical and live research, exchange-hosted demo and a separately qualified live-readiness stage. Paper and demo are engineering and qualification stages, not substitutes for the final market-connected product.
+
 ## 2. How to work
 
 - Start from the current checkout, Git state and existing implementation evidence. Preserve unrelated edits and private development files.
@@ -48,7 +50,9 @@ Keep risk decisions, capital reservations and account state separate from resear
 
 Preserve explicit separation between historical, local paper, exchange-hosted demo and any future live environment. An absent or invalid environment is an error, never a live default.
 
-The development repository is offline-first. Keep `LIVE_TRADING_ENABLED=false` and `RELEASE_QUALIFIED=false`. Do not add live order routes, funded exchange credentials, real orders, transfers, withdrawals or autonomous real-money execution. ChatGPT and MCP are research interfaces, not live execution principals or indirect order triggers. Any proposed future live-readiness work must remain within the applicable authorization, legal, exchange and platform boundaries. Demo integration also requires separate account authorization and isolation qualification.
+The current development milestone is offline-first. Keep `LIVE_TRADING_ENABLED=false` and `RELEASE_QUALIFIED=false` until the applicable independent qualification gates and separate authorizations are satisfied. Do not introduce funded credentials, submit real orders, transfer assets, or activate live execution as part of ordinary development.
+
+Design the system so real-market connectivity is a concrete final requirement. Validate real public data and venue contracts when authorized, qualify isolated demo accounts before considering funded connectivity, and preserve the roadmap's separately qualified live-readiness boundary. Any future funded operation must comply with applicable law, exchange terms, authorization and platform restrictions. The owner must personally complete regulated financial transactions; ChatGPT and MCP are research interfaces, not live execution principals or indirect order triggers. No standing mandate or test result overrides these boundaries. Demo integration requires separate account authorization and isolation qualification.
 
 Treat financial proposals, probability estimates and strategy scores as uncertain research outputs. Use evidence, costs, baselines, holdout testing and failure analysis. Do not promise returns, win rates or maximum losses.
 

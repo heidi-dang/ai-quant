@@ -8,6 +8,8 @@ AI Quant is a local-first quantitative research and paper-trading platform. It i
 
 This project is under development. The current milestone is an offline research and simulation foundation, not a trading service. It has no exchange credentials, network order routes, or real-money execution. Live trading and release qualification remain disabled.
 
+The intended final product works with real market data and qualified exchange connectivity. Historical replay, paper trading and exchange-hosted demo establish correctness before any separately authorized live-readiness work. Funded operation is conditional on applicable law, exchange terms, independent risk controls and qualification; the owner retains direct responsibility for financial transactions.
+
 The [V10.1 master roadmap](docs/MASTER_ROADMAP.md) defines the intended architecture, work packages, financial invariants, adversarial fixtures, and release gates. [Implementation status](docs/IMPLEMENTATION_STATUS.md) records what has actually been built and tested.
 
 ## Design principles
