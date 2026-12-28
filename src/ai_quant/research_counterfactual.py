@@ -117,6 +117,8 @@ class CounterfactualDecision:
             if self.logged_propensity > 1:
                 raise ValueError("Propensity must lie in [0, 1]")
             _digest(self.propensity_evidence_sha256)
+            if self.propensity_evidence_sha256 == self.decision_evidence_sha256:
+                raise ValueError("Independent propensity evidence must differ from decision evidence")
 
     @property
     def sha256(self) -> str:
@@ -209,6 +211,7 @@ class CounterfactualComparison:
     evidence_sha256: str | None
     expected_decision_sha256: str
     expected_evidence_sha256: str | None
+    decision_at: datetime
     checked_at: datetime
     hypothetical_fill_base: tuple[Decimal, Decimal] | None
     hypothetical_net_aud: tuple[Fraction, Fraction] | None
@@ -218,14 +221,18 @@ class CounterfactualComparison:
         return Fraction(0)
 
     @property
-    def actual_candidate_net_aud(self) -> Fraction:
-        # This is the contribution of the asserted unexecuted candidate,
-        # never a statement about an account or other positions.
+    def actual_candidate_net_aud(self) -> Fraction | None:
+        # Only an already-observed, correctly pinned unexecuted candidate
+        # can have a zero contribution attributed. Never an account claim.
+        if (self.checked_at < self.decision_at
+                or self.decision_sha256 != self.expected_decision_sha256
+                or self.evidence_sha256 != self.expected_evidence_sha256):
+            return None
         return Fraction(0)
 
     @property
-    def actual_win(self) -> bool:
-        return False
+    def actual_win(self) -> bool | None:
+        return None if self.actual_candidate_net_aud is None else False
 
     @property
     def balance_changed(self) -> bool:
@@ -263,10 +270,13 @@ class CounterfactualComparison:
             "decision_sha256": self.decision_sha256, "evidence_sha256": self.evidence_sha256,
             "expected_decision_sha256": self.expected_decision_sha256,
             "expected_evidence_sha256": self.expected_evidence_sha256,
-            "checked_at": self.checked_at, "hypothetical_fill_base": self.hypothetical_fill_base,
+            "decision_at": self.decision_at, "checked_at": self.checked_at,
+            "hypothetical_fill_base": self.hypothetical_fill_base,
             "hypothetical_net_aud": None if self.hypothetical_net_aud is None else
                 [_ratio(value) for value in self.hypothetical_net_aud],
-            "no_trade_net_aud": "0", "actual_candidate_net_aud": "0", "actual_win": False,
+            "no_trade_net_aud": "0",
+            "actual_candidate_net_aud": None if self.actual_candidate_net_aud is None else "0",
+            "actual_win": self.actual_win,
             "balance_changed": False, "causal_estimate": False,
             "selection_overlap_established": False, "model_promoted": False,
             "execution_authorized": False, "selection_bias_unresolved": True,
@@ -302,19 +312,22 @@ def compare_no_trade(*, decision: CounterfactualDecision,
     def abstain():
         return CounterfactualComparison(CounterfactualStatus.ABSTAIN,tuple(reasons),
                                         decision_pin,evidence_pin,expected_decision_sha256,
-                                        expected_evidence_sha256,checked,None,None)
+                                        expected_evidence_sha256,decision.decision_at,checked,None,None)
 
     if decision_pin != expected_decision_sha256 or evidence_pin != expected_evidence_sha256:
         reasons.append(CounterfactualReason.PIN_MISMATCH)
+    if checked < decision.horizon_end:
+        reasons.append(CounterfactualReason.NOT_AVAILABLE)
     if evidence is None:
         reasons.append(CounterfactualReason.MISSING)
         return abstain()
     if (evidence.scope,evidence.stream,evidence.decision_sha256,evidence.entry_at,evidence.horizon_end) != (
             decision.scope,decision.stream,decision_pin,decision.entry_at,decision.horizon_end):
         reasons.append(CounterfactualReason.CONTEXT_MISMATCH)
-    if evidence.source_sha256 == decision.decision_evidence_sha256:
+    if evidence.source_sha256 in (decision.decision_evidence_sha256,
+                                  decision.propensity_evidence_sha256):
         reasons.append(CounterfactualReason.EVIDENCE_REUSED)
-    if checked < evidence.observed_at or checked < decision.horizon_end:
+    if checked < evidence.observed_at and CounterfactualReason.NOT_AVAILABLE not in reasons:
         reasons.append(CounterfactualReason.NOT_AVAILABLE)
     if evidence.entry_high_aud > decision.max_entry_aud:
         reasons.append(CounterfactualReason.ENTRY_LIMIT)
@@ -336,4 +349,4 @@ def compare_no_trade(*, decision: CounterfactualDecision,
                     for margin in (margin_low,margin_high))
     return CounterfactualComparison(CounterfactualStatus.DESCRIPTIVE,(),decision_pin,evidence_pin,
                                     expected_decision_sha256,expected_evidence_sha256,
-                                    checked,fill,(min(corners),max(corners)))
+                                    decision.decision_at,checked,fill,(min(corners),max(corners)))

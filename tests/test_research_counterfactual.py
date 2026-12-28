@@ -155,3 +155,40 @@ class CounterfactualTests(unittest.TestCase):
         result=run(evidence=reused)
         self.assertIs(result.status,CounterfactualStatus.ABSTAIN)
         self.assertIn(CounterfactualReason.EVIDENCE_REUSED,result.reasons)
+
+    def test_independent_propensity_and_postdecision_evidence_cannot_reuse_pins(self):
+        from ai_quant.research_counterfactual import CounterfactualReason
+        with self.assertRaises(ValueError):
+            replace(PLAN,logged_propensity=D("0.5"),
+                    propensity_evidence_sha256=PLAN.decision_evidence_sha256)
+        plan=replace(PLAN,logged_propensity=D("0.5"),propensity_evidence_sha256="c"*64)
+        reused=replace(EVIDENCE,decision_sha256=plan.sha256,source_sha256=plan.propensity_evidence_sha256)
+        report=run(plan,reused)
+        self.assertIs(report.status,CounterfactualStatus.ABSTAIN)
+        self.assertIn(CounterfactualReason.EVIDENCE_REUSED,report.reasons)
+
+    def test_predecision_or_invalid_pins_never_claim_actual_contribution(self):
+        from ai_quant.research_counterfactual import CounterfactualReason
+        report=compare_no_trade(decision=PLAN,evidence=None,expected_decision_sha256=PLAN.sha256,
+            expected_evidence_sha256=None,checked_at=PLAN.decision_at-timedelta(microseconds=1),
+            claim=ComparisonClaim.DESCRIPTIVE)
+        self.assertIn(CounterfactualReason.NOT_AVAILABLE,report.reasons)
+        self.assertIsNone(report.actual_candidate_net_aud)
+        self.assertIsNone(report.actual_win)
+        self.assertEqual(report.no_trade_net_aud,Fraction(0))
+        for result in (run(expected_decision_sha256="f"*64),
+                       run(expected_evidence_sha256="e"*64)):
+            self.assertIsNone(result.actual_candidate_net_aud)
+            self.assertIsNone(result.actual_win)
+            self.assertFalse(result.balance_changed)
+
+    def test_completed_horizon_still_requires_observation_availability(self):
+        from ai_quant.research_counterfactual import CounterfactualReason
+        delayed=replace(EVIDENCE,observed_at=PLAN.horizon_end+timedelta(seconds=2))
+        report=run(evidence=delayed,checked_at=PLAN.horizon_end)
+        self.assertEqual(report.reasons,(CounterfactualReason.NOT_AVAILABLE,))
+        self.assertIsNone(report.hypothetical_net_aud)
+        self.assertEqual(report.actual_candidate_net_aud,Fraction(0))
+        self.assertFalse(report.actual_win)
+        self.assertEqual(run(evidence=delayed).hypothetical_net_aud,(Fraction(0),Fraction(12)))
+        self.assertNotEqual(report.sha256,run(evidence=delayed).sha256)
