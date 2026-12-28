@@ -25,6 +25,7 @@ from ai_quant.paper_lifecycle import FillEvent, PaperOrderIntent, apply_event, o
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _MAX_JOURNAL = 10000
+_MAX_INPUT_RECORDS = 20000
 _ZERO = Decimal(0)
 
 
@@ -207,7 +208,7 @@ def replay_recovery(intent: RecoveryIntent, events: Iterable[RecoveryEvent]) -> 
     attempt_at = None
 
     for index, event in enumerate(events):
-        if index >= _MAX_JOURNAL or type(event) is not RecoveryEvent:
+        if index >= _MAX_INPUT_RECORDS or type(event) is not RecoveryEvent:
             raise ValueError("Unsupported or excessive recovery journal evidence")
         if (event.scope != paper.scope or event.order_id != paper.order_id
                 or event.intent_digest != intent_digest):
@@ -221,6 +222,8 @@ def replay_recovery(intent: RecoveryIntent, events: Iterable[RecoveryEvent]) -> 
             ) or _event_body(previous) != _event_body(event):
                 raise ValueError("Recovery event identity conflicts")
             continue
+        if len(journal) >= _MAX_JOURNAL:
+            raise ValueError("Recovery journal distinct record bound exceeded")
         if (event.event_id in seen_wire or event.event_id in (paper.order_id, intent.attempt_id)
                 or event.sequence != len(journal) + 1 or event.observed_at < last_time
                 or status is RecoveryStatus.RECONCILED):

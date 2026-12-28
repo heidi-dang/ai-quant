@@ -71,6 +71,21 @@ class PaperRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay_recovery(INTENT, (attempt, lost, control(3, RecoveryKind.ATTEMPT_RECORDED)))
 
+    def test_full_journal_exact_retransmission_preserves_checkpoint(self):
+        digest = INTENT.intent_digest
+        events = (control(1, RecoveryKind.ATTEMPT_RECORDED),) + tuple(
+            RecoveryEvent(str(UUID(int=1000+seq)), SCOPE, ORDER, digest, seq,
+                          T+timedelta(seconds=seq),
+                          RecoveryKind.DISCONNECTED if seq%2==0 else RecoveryKind.RECONNECTED)
+            for seq in range(2, 10001))
+        state = replay_recovery(INTENT, events)
+        self.assertEqual(len(state.journal), 10000)
+        self.assertEqual(replay_recovery(INTENT, (*events, events[-1])),state)
+        with self.assertRaisesRegex(ValueError, "distinct record bound"):
+            replay_recovery(INTENT, (*events,control(10001,RecoveryKind.RECONNECTED)))
+        with self.assertRaisesRegex(ValueError, "excessive"):
+            replay_recovery(INTENT, (events[0],)*20001)
+
     def test_restart_unacknowledged_attempt_is_unknown_and_checkpoint_verified(self):
         attempt = control(1, RecoveryKind.ATTEMPT_RECORDED)
         state = replay_recovery(INTENT, (attempt,))
