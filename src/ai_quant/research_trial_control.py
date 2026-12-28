@@ -7,7 +7,7 @@ independent authority. All results are research hypotheses, never promotions.
 No artifact execution, model training, market access or financial action occurs.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
@@ -75,6 +75,19 @@ def _ids(values: tuple[str, ...]) -> None:
         _identity(value)
     if len(set(values)) != len(values):
         raise TrialControlError("Duplicate sample identity")
+
+
+def _exact_receipt_match(expected: object, supplied: object) -> bool:
+    """Equality of computed receipt fields, without numeric type coercion."""
+    if type(expected) is not type(supplied):
+        return False
+    if is_dataclass(expected):
+        return all(_exact_receipt_match(getattr(expected, field.name), getattr(supplied, field.name))
+                   for field in fields(expected))
+    if type(expected) is tuple:
+        return len(expected) == len(supplied) and all(
+            _exact_receipt_match(left, right) for left, right in zip(expected, supplied, strict=True))
+    return expected == supplied
 
 
 def paired_sign_tail(wins: int, nonzero_pairs: int) -> Fraction:
@@ -182,7 +195,7 @@ class TrialPlan:
         object.__setattr__(self, "registered_at", registered)
         reproduced = qualify_experiment(self.dataset, self.experiment,
             expected_plan_sha256=self.experiment.sha256, evaluated_at=self.split.evaluated_at)
-        if (reproduced != self.split or self.split.status is not ValidationStatus.COMPLETE
+        if (not _exact_receipt_match(reproduced, self.split) or self.split.status is not ValidationStatus.COMPLETE
                 or registered <= self.split.evaluated_at):
             raise TrialControlError("Incomplete or mismatched chronological evidence")
         _ids(self.split.validation_ids)
@@ -253,6 +266,24 @@ class TrialAssessment:
     raw_p: Fraction
     adjusted_p: Fraction
     eligible: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.candidate_id)
+        if type(self.status) is not TrialStatus or type(self.eligible) is not bool:
+            raise TypeError("Explicit trial assessment status and eligibility required")
+        if (type(self.wins) is not int or type(self.nonzero_pairs) is not int
+                or not 0 <= self.wins <= self.nonzero_pairs <= _MAX_PAIRS):
+            raise TrialControlError("Invalid exact bounded assessment counts")
+        if (type(self.raw_p) is not Fraction or type(self.adjusted_p) is not Fraction
+                or not 0 <= self.raw_p <= self.adjusted_p <= 1):
+            raise TrialControlError("Exact bounded paired probabilities required")
+        if self.status is TrialStatus.COMPLETE:
+            if type(self.mean_advantage_aud) is not Fraction or type(self.mean_net_aud) is not Fraction:
+                raise TypeError("Complete assessment requires exact rational means")
+        elif (self.mean_advantage_aud is not None or self.mean_net_aud is not None
+                or self.wins or self.nonzero_pairs or self.raw_p != 1 or self.adjusted_p != 1
+                or self.eligible):
+            raise TrialControlError("Uncompleted assessment cannot assert a scored outcome")
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,15 +437,17 @@ class TrialRegistry:
             previous = trial.observed_at
         if self.selection is not None:
             if (type(self.selection) is not DevelopmentSelection
-                    or self.selection != _selection(self.plan, self.development_baseline,
-                                                    self.trials, self.selection.checked_at)):
+                    or not _exact_receipt_match(
+                        _selection(self.plan, self.development_baseline, self.trials, self.selection.checked_at),
+                        self.selection)):
                 raise TrialControlError("Development selection differs from evidence")
         holdout_fields = (self.holdout_trial, self.holdout_baseline, self.holdout)
         if any(item is not None for item in holdout_fields):
             if (type(self.holdout_trial) is not TrialResult or type(self.holdout_baseline) is not ScoreEvidence
                     or type(self.holdout) is not HoldoutAssessment or self.selection is None
-                    or self.holdout != _holdout(self.plan, self.selection, self.holdout_trial,
-                                                self.holdout_baseline, self.holdout.checked_at)):
+                    or not _exact_receipt_match(
+                        _holdout(self.plan, self.selection, self.holdout_trial,
+                                 self.holdout_baseline, self.holdout.checked_at), self.holdout)):
                 raise TrialControlError("Holdout assessment differs from evidence")
 
 
