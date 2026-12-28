@@ -1,0 +1,395 @@
+"""Pure projection of finite synthetic learning evidence for dashboard use.
+
+The projection reports submitted receipts, not reading or inferred competence.
+It has no persistence, provider, network, model-training, promotion or action
+capability. Digests bind caller-supplied content; they are not signatures or
+independent authentication.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+import hmac
+import re
+
+from ai_quant.contracts import canonical_hash
+from ai_quant.domain import Environment, Scope, utc_time
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_MAX_SUBJECTS = 80
+_MAX_EXERCISES_PER_SUBJECT = 64
+_MAX_EXERCISES = 4096
+_MAX_RECEIPTS = 4096
+_MAX_STALENESS_SECONDS = 366 * 24 * 60 * 60
+
+
+class ProvenanceOrigin(Enum):
+    """Only locally declared synthetic fixture provenance is accepted."""
+
+    SYNTHETIC = "synthetic"
+
+
+class EvidenceKind(Enum):
+    EXERCISE = "exercise"
+    EXPERIMENT = "experiment"
+    DRIFT = "drift"
+    VALIDATION = "validation"
+
+
+class EvidenceStatus(Enum):
+    VERIFIED = "verified"
+    FAILED = "failed"
+    UNQUALIFIED = "unqualified"
+
+
+class EvidenceFreshness(Enum):
+    CURRENT = "current"
+    STALE = "stale"
+
+
+def _identifier(value: str, name: str) -> None:
+    if type(value) is not str or _IDENTIFIER.fullmatch(value) is None:
+        raise ValueError(f"Bounded {name} identifier required")
+
+
+def _digest(value: str, name: str) -> None:
+    if type(value) is not str or _SHA256.fullmatch(value) is None:
+        raise ValueError(f"Canonical {name} SHA-256 required")
+
+
+def _scope_wire(scope: Scope) -> dict[str, str]:
+    return {"sleeve": scope.sleeve, "environment": scope.environment.value}
+
+
+def _synthetic_scope(scope: Scope) -> bool:
+    return (type(scope) is Scope
+            and scope.environment is Environment.HISTORICAL
+            and scope.sleeve.startswith(("fixture-", "synthetic-")))
+
+
+@dataclass(frozen=True, slots=True)
+class LearningSubject:
+    """One supplied finite curriculum subject and its required exercise IDs."""
+
+    subject_id: str
+    exercise_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _identifier(self.subject_id, "curriculum subject")
+        if (type(self.exercise_ids) is not tuple
+                or not 1 <= len(self.exercise_ids) <= _MAX_EXERCISES_PER_SUBJECT):
+            raise ValueError("A bounded immutable required-exercise tuple is required")
+        for exercise_id in self.exercise_ids:
+            _identifier(exercise_id, "required exercise")
+        if len(set(self.exercise_ids)) != len(self.exercise_ids):
+            raise ValueError("Required exercise identities must be unique per subject")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceProvenance:
+    """Content provenance; synthetic identity is a declaration, not authentication."""
+
+    origin: ProvenanceOrigin
+    source_id: str
+    source_sha256: str
+    recorded_at: datetime
+    provenance_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self.origin) is not ProvenanceOrigin or self.origin is not ProvenanceOrigin.SYNTHETIC:
+            raise ValueError("Synthetic-only evidence provenance required")
+        _identifier(self.source_id, "synthetic source")
+        if not self.source_id.startswith(("fixture-", "synthetic-")):
+            raise ValueError("Synthetic source identifiers must be explicitly fixture-scoped")
+        _digest(self.source_sha256, "source")
+        _digest(self.provenance_sha256, "provenance")
+        object.__setattr__(self, "recorded_at", utc_time(self.recorded_at))
+
+    def preimage(self) -> dict[str, object]:
+        return {
+            "kind": "synthetic-learning-provenance-v1",
+            "origin": self.origin.value,
+            "source_id": self.source_id,
+            "source_sha256": self.source_sha256,
+            "recorded_at": self.recorded_at,
+        }
+
+    @property
+    def content_sha256(self) -> str:
+        return canonical_hash(self.preimage())
+
+
+@dataclass(frozen=True, slots=True)
+class LearningEvidence:
+    """Immutable synthetic receipt for an exercise or learning status record."""
+
+    receipt_id: str
+    kind: EvidenceKind
+    evidence_id: str
+    subject_id: str | None
+    scope: Scope
+    status: EvidenceStatus
+    submitted_at: datetime
+    provenance: EvidenceProvenance
+    receipt_sha256: str
+
+    def __post_init__(self) -> None:
+        _identifier(self.receipt_id, "receipt")
+        _identifier(self.evidence_id, "evidence")
+        if type(self.kind) is not EvidenceKind:
+            raise TypeError("Explicit learning evidence kind required")
+        if self.kind is EvidenceKind.EXERCISE:
+            _identifier(self.subject_id, "exercise subject")
+        elif self.subject_id is not None:
+            raise ValueError("Only exercise evidence may name a curriculum subject")
+        if type(self.scope) is not Scope:
+            raise TypeError("Explicit evidence scope required")
+        if type(self.status) is not EvidenceStatus:
+            raise TypeError("Explicit evidence status required")
+        if type(self.provenance) is not EvidenceProvenance:
+            raise TypeError("Immutable synthetic provenance required")
+        _digest(self.receipt_sha256, "receipt")
+        object.__setattr__(self, "submitted_at", utc_time(self.submitted_at))
+
+    def preimage(self) -> dict[str, object]:
+        return {
+            "kind": "synthetic-learning-evidence-v1",
+            "receipt_id": self.receipt_id,
+            "evidence_kind": self.kind.value,
+            "evidence_id": self.evidence_id,
+            "subject_id": self.subject_id,
+            "scope": _scope_wire(self.scope),
+            "status": self.status.value,
+            "submitted_at": self.submitted_at,
+            "provenance_sha256": self.provenance.provenance_sha256,
+        }
+
+    @property
+    def content_sha256(self) -> str:
+        return canonical_hash(self.preimage())
+
+
+@dataclass(frozen=True, slots=True)
+class LearningSubjectProgress:
+    subject_id: str
+    required_exercise_count: int
+    verified_exercise_count: int
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LearningReceiptView:
+    receipt_id: str
+    kind: EvidenceKind
+    evidence_id: str
+    subject_id: str | None
+    status: EvidenceStatus
+    freshness: EvidenceFreshness
+    submitted_at: datetime
+    provenance_sha256: str
+    receipt_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class LearningDashboardProjection:
+    """Deterministic, immutable view; all authority and action flags stay false."""
+
+    scope: Scope
+    generated_at: datetime
+    curriculum_sha256: str
+    subject_count: int
+    required_exercise_count: int
+    verified_exercise_receipt_count: int
+    completed_subject_count: int
+    failed_receipt_count: int
+    unqualified_receipt_count: int
+    stale_receipt_count: int
+    subjects: tuple[LearningSubjectProgress, ...]
+    receipts: tuple[LearningReceiptView, ...]
+    experiments: tuple[LearningReceiptView, ...]
+    drift: tuple[LearningReceiptView, ...]
+    validation: tuple[LearningReceiptView, ...]
+    promotion_enabled: bool = False
+    actions_enabled: bool = False
+
+    def __post_init__(self) -> None:
+        if self.promotion_enabled is not False or self.actions_enabled is not False:
+            raise ValueError("Learning dashboard projections cannot enable promotion or actions")
+
+    @property
+    def sha256(self) -> str:
+        """Hash the complete deterministic projection, including all visible states."""
+        return canonical_hash({
+            "kind": "synthetic-learning-dashboard-projection-v1",
+            "scope": _scope_wire(self.scope),
+            "generated_at": self.generated_at,
+            "curriculum_sha256": self.curriculum_sha256,
+            "subject_count": self.subject_count,
+            "required_exercise_count": self.required_exercise_count,
+            "verified_exercise_receipt_count": self.verified_exercise_receipt_count,
+            "completed_subject_count": self.completed_subject_count,
+            "failed_receipt_count": self.failed_receipt_count,
+            "unqualified_receipt_count": self.unqualified_receipt_count,
+            "stale_receipt_count": self.stale_receipt_count,
+            "subjects": [{
+                "subject_id": row.subject_id,
+                "required_exercise_count": row.required_exercise_count,
+                "verified_exercise_count": row.verified_exercise_count,
+                "complete": row.complete,
+            } for row in self.subjects],
+            "receipts": [_receipt_wire(row) for row in self.receipts],
+            "experiments": [_receipt_wire(row) for row in self.experiments],
+            "drift": [_receipt_wire(row) for row in self.drift],
+            "validation": [_receipt_wire(row) for row in self.validation],
+            "promotion_enabled": self.promotion_enabled,
+            "actions_enabled": self.actions_enabled,
+        })
+
+
+def _receipt_wire(row: LearningReceiptView) -> dict[str, object]:
+    return {
+        "receipt_id": row.receipt_id,
+        "kind": row.kind.value,
+        "evidence_id": row.evidence_id,
+        "subject_id": row.subject_id,
+        "status": row.status.value,
+        "freshness": row.freshness.value,
+        "submitted_at": row.submitted_at,
+        "provenance_sha256": row.provenance_sha256,
+        "receipt_sha256": row.receipt_sha256,
+    }
+
+
+def project_learning_dashboard(
+    *,
+    scope: Scope,
+    curriculum: tuple[LearningSubject, ...],
+    receipts: tuple[LearningEvidence, ...],
+    now: datetime,
+    max_age: timedelta,
+) -> LearningDashboardProjection:
+    """Project only verified, current submitted exercise receipts into progress.
+
+    Stale records remain in the returned evidence and contribute to the stale
+    count; their original verified/failed/unqualified status is retained too.
+    Future, malformed, cross-scope, digest-mismatched, and duplicate evidence
+    is rejected rather than silently omitted.
+    """
+    if not _synthetic_scope(scope):
+        raise ValueError("Explicit historical synthetic dashboard scope required")
+    checked_at = utc_time(now)
+    if type(max_age) is not timedelta:
+        raise TypeError("Explicit maximum evidence age required")
+    if (max_age <= timedelta(0)
+            or max_age > timedelta(seconds=_MAX_STALENESS_SECONDS)
+            or max_age % timedelta(seconds=1) != timedelta(0)):
+        raise ValueError("Maximum evidence age must be a whole bounded second count")
+    if type(curriculum) is not tuple or not 1 <= len(curriculum) <= _MAX_SUBJECTS:
+        raise ValueError("A bounded finite immutable curriculum tuple is required")
+    if any(type(subject) is not LearningSubject for subject in curriculum):
+        raise TypeError("Validated immutable curriculum subjects required")
+    subject_map = {subject.subject_id: subject for subject in curriculum}
+    if len(subject_map) != len(curriculum):
+        raise ValueError("Curriculum subject identities must be unique")
+    required_total = sum(len(subject.exercise_ids) for subject in curriculum)
+    if required_total > _MAX_EXERCISES:
+        raise ValueError("Curriculum exercise count exceeds the supported bound")
+
+    if type(receipts) is not tuple or len(receipts) > _MAX_RECEIPTS:
+        raise ValueError("A bounded immutable evidence tuple is required")
+    seen_receipts: set[str] = set()
+    seen_evidence: set[tuple[EvidenceKind, str | None, str]] = set()
+    checked_views: list[LearningReceiptView] = []
+    successful_exercises: set[tuple[str, str]] = set()
+    failed_count = unqualified_count = stale_count = 0
+    cutoff = checked_at - max_age
+
+    for evidence in receipts:
+        if type(evidence) is not LearningEvidence:
+            raise TypeError("Validated immutable learning receipts required")
+        if evidence.scope != scope:
+            raise ValueError("Learning evidence scope mismatch")
+        if (not hmac.compare_digest(evidence.provenance.content_sha256,
+                                    evidence.provenance.provenance_sha256)
+                or not hmac.compare_digest(evidence.content_sha256,
+                                           evidence.receipt_sha256)):
+            raise ValueError("Learning evidence digest does not match its preimage")
+        if evidence.provenance.recorded_at > evidence.submitted_at:
+            raise ValueError("Evidence provenance cannot postdate its submission")
+        if evidence.submitted_at > checked_at or evidence.provenance.recorded_at > checked_at:
+            raise ValueError("Future learning evidence is not admissible")
+        if evidence.receipt_id in seen_receipts:
+            raise ValueError("Duplicate learning receipt identity")
+        evidence_key = (evidence.kind, evidence.subject_id, evidence.evidence_id)
+        if evidence_key in seen_evidence:
+            raise ValueError("Duplicate learning evidence identity")
+        seen_receipts.add(evidence.receipt_id)
+        seen_evidence.add(evidence_key)
+
+        if evidence.kind is EvidenceKind.EXERCISE:
+            subject = subject_map.get(evidence.subject_id)
+            if subject is None or evidence.evidence_id not in subject.exercise_ids:
+                raise ValueError("Exercise receipt is outside the supplied curriculum")
+            if (evidence.status is EvidenceStatus.VERIFIED
+                    and evidence.submitted_at >= cutoff):
+                successful_exercises.add((evidence.subject_id, evidence.evidence_id))
+
+        stale = evidence.submitted_at < cutoff
+        if stale:
+            stale_count += 1
+        if evidence.status is EvidenceStatus.FAILED:
+            failed_count += 1
+        elif evidence.status is EvidenceStatus.UNQUALIFIED:
+            unqualified_count += 1
+        checked_views.append(LearningReceiptView(
+            evidence.receipt_id,
+            evidence.kind,
+            evidence.evidence_id,
+            evidence.subject_id,
+            evidence.status,
+            EvidenceFreshness.STALE if stale else EvidenceFreshness.CURRENT,
+            evidence.submitted_at,
+            evidence.provenance.provenance_sha256,
+            evidence.receipt_sha256,
+        ))
+
+    progress = tuple(
+        LearningSubjectProgress(
+            subject.subject_id,
+            len(subject.exercise_ids),
+            sum((subject.subject_id, exercise_id) in successful_exercises
+                for exercise_id in subject.exercise_ids),
+            all((subject.subject_id, exercise_id) in successful_exercises
+                for exercise_id in subject.exercise_ids),
+        )
+        for subject in curriculum
+    )
+    views = tuple(checked_views)
+    by_kind = {
+        kind: tuple(view for view in views if view.kind is kind)
+        for kind in (EvidenceKind.EXPERIMENT, EvidenceKind.DRIFT, EvidenceKind.VALIDATION)
+    }
+    return LearningDashboardProjection(
+        scope=scope,
+        generated_at=checked_at,
+        curriculum_sha256=canonical_hash({
+            "kind": "synthetic-learning-curriculum-v1",
+            "subjects": [{
+                "subject_id": subject.subject_id,
+                "exercise_ids": subject.exercise_ids,
+            } for subject in curriculum],
+        }),
+        subject_count=len(curriculum),
+        required_exercise_count=required_total,
+        verified_exercise_receipt_count=len(successful_exercises),
+        completed_subject_count=sum(subject.complete for subject in progress),
+        failed_receipt_count=failed_count,
+        unqualified_receipt_count=unqualified_count,
+        stale_receipt_count=stale_count,
+        subjects=progress,
+        receipts=views,
+        experiments=by_kind[EvidenceKind.EXPERIMENT],
+        drift=by_kind[EvidenceKind.DRIFT],
+        validation=by_kind[EvidenceKind.VALIDATION],
+    )
