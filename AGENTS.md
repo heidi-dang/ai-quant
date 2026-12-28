@@ -21,7 +21,7 @@ The final product is intended to work with real markets, not remain a synthetic 
 - Implement in small, dependency-ordered slices. Add tests before or alongside a change, run it through the actual entry point, diagnose failures, fix the cause and repeat.
 - Continue authorized, reversible work without routine confirmation. Do not stop after planning, creating empty scaffolding, or passing an intermediate test.
 - If an operation is blocked, complete independent work and record the precise limitation, evidence, and resumption condition. Reuse verified checkpoints rather than rebuilding needlessly.
-- Do not delegate to another agent or launch autonomous coding workers unless the owner explicitly authorizes it.
+- Use the [parallel development programme](docs/PARALLEL_DEVELOPMENT.md) for roadmap work when the owner authorizes multi-agent development. Keep isolated worktrees, clear file ownership and a single integration lead. Do not delegate outside that authorization.
 - Do not spend money, install unrelated software, disrupt existing services, delete data, publish secrets or make consequential account changes without the appropriate authorization.
 
 Use ordinary, precise technical language. Name things for their purpose. Write code, comments, documentation, issues, PRs and commit messages as a professional maintainer would. Avoid promotional language, filler, artificial progress claims and unnecessarily long explanations.
