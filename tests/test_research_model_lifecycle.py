@@ -235,5 +235,73 @@ class LifecycleTests(unittest.TestCase):
             apply(other,command(other,v,p),v,p)
 
 
+    def test_rehashed_history_cannot_assert_false_historical_review(self):
+        v,p=material(); h=apply(empty(v),command(empty(v),v,p),v,p)
+        event=h.events[0]
+        for changes in (
+            {"validation_sha256":"0"*64},
+            {"registry_sha256":"1"*64},
+            {"ledger_sha256":"2"*64},
+            {"rights_sha256":"3"*64},
+            {"command":replace(event.command,
+                reviewed_at=p.reviewer_receipt.reviewed_at-timedelta(seconds=1))},
+            {"command":replace(event.command,
+                reviewed_at=p.reviewer_receipt.reviewed_at-timedelta(seconds=2)),
+                "recorded_at":p.reviewer_receipt.reviewed_at-timedelta(seconds=1)},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(h,events=(replace(event,**changes),))
+
+
+    def test_retained_historical_preimages_separate_from_current_revocation(self):
+        v,p=material(); h=apply(empty(v),command(empty(v),v,p),v,p)
+        event=h.events[0]
+        self.assertEqual(event.recorded_registry,v["registry"])
+        self.assertEqual(event.recorded_ledger,v["holdout_ledger"])
+        self.assertEqual(event.recorded_rights,v["current_rights"])
+        self.assertEqual(event.recorded_proof,p)
+        for changes in ({"recorded_proof":None},
+                        {"recorded_proof":replace(p,artifact=b"tampered")},
+                        {"protected_actors":("other-a","other-b","other-c")}):
+            with self.subTest(changes=changes),self.assertRaises((ValueError,TypeError)):
+                replace(event,**changes)
+        # The original historical review remains valid at its original time;
+        # a later revocation is separately supplied and blocks current readiness.
+        denied=tuple(replace(row,status=VerificationStatus.REVOKED)
+                     for row in v["current_rights"])
+        later=v|dict(current_rights=denied,now=v["now"]+timedelta(seconds=1))
+        self.assertEqual(inspect(h,later,p).status,LifecycleStatus.UNAVAILABLE)
+        self.assertEqual(inspect(replace(h,events=(replace(event),)),v,p).status,
+                         LifecycleStatus.RESEARCH_REVIEWED)
+        # Even a matching replacement context digest does not prove historical qualification.
+        with self.assertRaisesRegex(ValueError,"historical qualification"):
+            replace(event,recorded_rights=denied,rights_sha256=current_rights_sha256(denied))
+        missing=HoldoutLedger()
+        with self.assertRaisesRegex(ValueError,"historical qualification"):
+            replace(event,recorded_ledger=missing,ledger_sha256=holdout_ledger_sha256(missing))
+        with self.assertRaisesRegex(ValueError,"historical qualification"):
+            replace(event,recorded_registry=ModelRegistry(),registry_sha256=ModelRegistry().sha256)
+        with self.assertRaisesRegex(ValueError,"Historical qualification stream"):
+            replace(h,instrument="OTHER/AUD")
+        future=tuple(replace(row,verified_at=v["now"]+timedelta(seconds=2))
+                     for row in v["current_rights"])
+        with self.assertRaisesRegex(ValueError,"Current context pin or time"):
+            replace(event,recorded_rights=future,rights_sha256=current_rights_sha256(future))
+
+    def test_retirement_cannot_be_predated_or_retain_review_proof(self):
+        v,p=material(); h=apply(empty(v),command(empty(v),v,p),v,p)
+        later=v|dict(now=v["now"]+timedelta(seconds=1))
+        retire=command(h,later,None,LifecycleAction.RETIRE,command_id="retire")
+        retired=apply(h,retire,later,None)
+        event=retired.events[-1]
+        self.assertIsNone(event.recorded_proof)
+        with self.assertRaisesRegex(ValueError,"cannot retain qualification"):
+            replace(event,recorded_proof=p)
+        with self.assertRaisesRegex(ValueError,"nonmonotonic"):
+            replace(retired,events=(h.events[0],replace(event,command=replace(
+                retire,reviewed_at=h.events[0].recorded_at-timedelta(microseconds=1)))))
+        self.assertEqual(inspect(retired,later,None).status,LifecycleStatus.UNAVAILABLE)
+
+
 if __name__ == "__main__":
     unittest.main()

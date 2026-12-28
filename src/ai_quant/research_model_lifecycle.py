@@ -185,6 +185,12 @@ class LifecycleEvent:
     protected_actors: tuple[str,...]
     recorded_at: datetime
     valid_until: datetime
+    # Preserve exact historical preimages, separately from the current
+    # caller-pinned stores supplied during later assessments.
+    recorded_registry: ModelRegistry
+    recorded_ledger: HoldoutLedger
+    recorded_rights: tuple[RightsRecord,...]
+    recorded_proof: LifecycleEvidence | None
 
     def __post_init__(self):
         if type(self.command) is not LifecycleCommand:
@@ -209,6 +215,27 @@ class LifecycleEvent:
             raise ValueError("Lifecycle recording and expiry mismatch")
         object.__setattr__(self,"recorded_at",stamp)
         object.__setattr__(self,"valid_until",expiry)
+        _context(self.recorded_registry,self.recorded_ledger,self.recorded_rights,
+                 self.registry_sha256,self.ledger_sha256,self.rights_sha256,stamp)
+        if self.command.action is LifecycleAction.RETIRE:
+            if self.recorded_proof is not None:
+                raise ValueError("Retirement cannot retain qualification proof")
+            return
+        proof=self.recorded_proof
+        if type(proof) is not LifecycleEvidence:
+            raise TypeError("Exact historical qualification preimages required")
+        manifest=proof.plan.manifest
+        if (proof.sha256!=self.command.proof_sha256
+                or manifest.sha256!=self.command.target_manifest_sha256
+                or manifest.scope!=self.command.actor.scope
+                or proof.protected_actors!=self.protected_actors
+                or self.command.reviewed_at<=proof.reviewer_receipt.reviewed_at
+                or self.valid_until>proof.plan.expires_at):
+            raise ValueError("Recorded governance review differs from historical evidence or chronology")
+        reproduced=proof.assess(self.recorded_registry,self.recorded_ledger,
+                                self.recorded_rights,stamp)
+        if not reproduced.research_ready or reproduced.sha256!=self.validation_sha256:
+            raise ValueError("Recorded validation differs from reproduced historical qualification")
 
     @property
     def sha256(self):
@@ -246,9 +273,14 @@ class LifecycleHistory:
             if (cmd.actor.scope!=self.scope or cmd.command_id in commands
                     or cmd.prior_manifest_sha256!=current
                     or event.previous_event_sha256!=(None if previous is None else previous.sha256)
-                    or previous is not None and event.recorded_at<=previous.recorded_at):
+                    or previous is not None and (event.recorded_at<=previous.recorded_at
+                                                 or cmd.reviewed_at<previous.recorded_at)):
                 raise ValueError("Conflicting or nonmonotonic lifecycle history")
             target=cmd.target_manifest_sha256
+            if event.recorded_proof is not None:
+                stream=event.recorded_proof.plan.manifest.stream
+                if stream.venue!=self.venue or stream.instrument!=self.instrument:
+                    raise ValueError("Historical qualification stream differs from lifecycle history")
             if current is not None and cmd.actor.actor_id in seen[current].protected_actors:
                 raise ValueError("Current learning actor cannot control replacement or retirement")
             if cmd.action is LifecycleAction.REVIEW:
@@ -294,7 +326,8 @@ def _context(registry,holdout_ledger,current_rights,expected_registry_sha256,
             or holdout_ledger_sha256(holdout_ledger)!=expected_holdout_ledger_sha256
             or current_rights_sha256(current_rights)!=expected_rights_sha256
             or registry.last_changed_at is not None and registry.last_changed_at>checked
-            or holdout_ledger.claims and holdout_ledger.claims[-1].checked_at>checked):
+            or holdout_ledger.claims and holdout_ledger.claims[-1].checked_at>checked
+            or any(record.verified_at>checked for record in current_rights)):
         raise ValueError("Current context pin or time mismatch")
     return checked
 
@@ -348,7 +381,8 @@ def apply_lifecycle(history,command,proof,*,expected_history_sha256,expected_com
             expiry=min(expiry,seen[target].valid_until)
     record=LifecycleEvent(command,None if not history.events else history.events[-1].sha256,
         registry.sha256,expected_holdout_ledger_sha256,expected_rights_sha256,
-        None if validation is None else validation.sha256,actors,checked,expiry)
+        None if validation is None else validation.sha256,actors,checked,expiry,
+        registry,holdout_ledger,current_rights,proof)
     return LifecycleHistory(history.scope,history.venue,history.instrument,history.events+(record,))
 
 
