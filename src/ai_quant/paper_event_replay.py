@@ -90,6 +90,9 @@ def decode_event(envelope: EventEnvelope, payload: dict[str, object]) -> PaperEv
     """Validate exact v1 wire fields, metadata and payload digest before decoding."""
     if type(envelope) is not EventEnvelope or type(payload) is not dict:
         raise TypeError("A validated event envelope and wire object are required")
+    # All permitted event values are flat immutable primitives. Snapshot the
+    # mapping once so digest verification and decoding use identical content.
+    payload = payload.copy()
     metadata = _metadata(envelope.event_id, envelope.scope, envelope.correlation_id,
                          envelope.source_seq, envelope.occurred_at, envelope.observed_at)
     kind = payload.get("kind")
@@ -182,7 +185,11 @@ def replay_order(intent: PaperOrderIntent,
     _uuid(intent.order_id)
     seen: dict[str, EventEnvelope] = {}
     ordered = []
-    for item in evidence:
+    last_observed = None
+    # Bound this offline reference independently of the caller's iterable.
+    for index, item in enumerate(evidence):
+        if index >= 20000:
+            raise ValueError("Paper replay evidence exceeds the fixture bound")
         if type(item) is not tuple or len(item) != 2:
             raise TypeError("Replay evidence must contain envelope/payload pairs")
         envelope, payload = item
@@ -192,7 +199,12 @@ def replay_order(intent: PaperOrderIntent,
             if previous != envelope:
                 raise ValueError("Event identity has conflicting wire evidence")
             continue
+        if len(seen) >= 10000:
+            raise ValueError("Paper replay unique evidence exceeds the fixture bound")
+        if last_observed is not None and envelope.observed_at < last_observed:
+            raise ValueError("Paper event observation time regressed")
         state = apply_event(state, event)
+        last_observed = envelope.observed_at
         seen[envelope.event_id] = envelope
         ordered.append(envelope.to_dict())
 
