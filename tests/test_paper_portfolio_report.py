@@ -377,6 +377,219 @@ class PortfolioProjectionTests(unittest.TestCase):
             result = project(evidence)
         self.assertEqual(result, normal)
 
+    def test_snapshot_and_exposure_component_scope_and_identity_reconcile(self):
+        snapshot, exposure, disposal = make_evidence()
+
+        other_scope = Scope("other", Environment.PAPER)
+        changed_balance = replace(snapshot.balance, scope=other_scope)
+        changed_snapshot = replace(snapshot, balance=changed_balance)
+        result = project((changed_snapshot, exposure, disposal),
+                         expected_snapshot_digest=changed_snapshot.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        changed_pending = replace(
+            exposure.pending[0], position_group_id="different-group")
+        changed_exposure = replace(exposure, pending=(changed_pending,))
+        result = project((snapshot, changed_exposure, disposal),
+                         expected_exposure_digest=changed_exposure.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        duplicate_pending = replace(
+            exposure, pending=exposure.pending + exposure.pending)
+        result = project((snapshot, duplicate_pending, disposal),
+                         expected_exposure_digest=duplicate_pending.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        different_observation = replace(
+            exposure, observed_at=T + timedelta(seconds=1))
+        result = project((snapshot, different_observation, disposal),
+                         expected_exposure_digest=different_observation.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        missing_pending = replace(exposure, pending=())
+        result = project((snapshot, missing_pending, disposal),
+                         expected_exposure_digest=missing_pending.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        extra_correlation = replace(
+            exposure,
+            correlations=exposure.correlations + (
+                replace(exposure.correlations[0], symbol="EXTRA/AUD"),
+            ),
+        )
+        result = project((snapshot, extra_correlation, disposal),
+                         expected_exposure_digest=extra_correlation.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+    def test_correlations_must_be_unique_and_current_for_their_symbols(self):
+        snapshot, exposure, disposal = make_evidence()
+        duplicate = replace(
+            exposure, correlations=exposure.correlations + exposure.correlations[:1])
+        result = project((snapshot, duplicate, disposal),
+                         expected_exposure_digest=duplicate.sha256)
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        stale = replace(
+            exposure,
+            correlations=tuple(
+                replace(row, observed_at=T - timedelta(seconds=61))
+                for row in exposure.correlations),
+        )
+        result = project((snapshot, stale, disposal),
+                         expected_exposure_digest=stale.sha256)
+        self.assertIn(PortfolioReason.STALE_OR_FUTURE_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+        future_relative_to_exposure = replace(
+            exposure,
+            correlations=tuple(
+                replace(row, observed_at=T + timedelta(seconds=1))
+                for row in exposure.correlations),
+        )
+        result = project((snapshot, future_relative_to_exposure, disposal),
+                         expected_exposure_digest=future_relative_to_exposure.sha256)
+        self.assertIn(PortfolioReason.STALE_OR_FUTURE_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+
+    def test_receipt_malformed_fields_and_arithmetic_abstain(self):
+        snapshot, exposure, disposal = make_evidence()
+        receipt = disposal.disposals[0]
+        cases = (
+            object(),
+            replace(receipt, disposal_id="not-a-uuid"),
+            replace(receipt, disposal_id="00000000-0000-0000-0000-000000000000"),
+            replace(receipt, evidence_digest="A" * 64),
+            replace(receipt, venue="venue"),
+            replace(receipt, symbol="AUD/AUD"),
+            replace(receipt, instrument_digest="bad"),
+            replace(receipt, terminal_status="unknown"),
+            replace(receipt, terminal_at=T.replace(tzinfo=None)),
+            replace(receipt, gross_proceeds_aud=1),
+            replace(receipt, gross_proceeds_aud=D("NaN")),
+            replace(receipt, gross_proceeds_aud=D("1e-17")),
+            replace(receipt, disposal_fees_aud=D("-0")),
+            replace(receipt, gross_proceeds_aud=D("1000000000000000000000000000001")),
+            replace(receipt, quantity=D("-1")),
+            replace(receipt, quantity=D("0")),
+            replace(receipt, matches=[]),
+            replace(receipt, matches=(object(),)),
+            replace(receipt, net_proceeds_aud=D("159.79")),
+            replace(receipt, quantity=D("3")),
+            replace(receipt, cost_basis_aud=D("90.01")),
+            replace(
+                receipt,
+                matches=(replace(receipt.matches[0], allocated_fees_aud=D("0.02")),
+                         receipt.matches[1]),
+            ),
+            replace(
+                receipt,
+                matches=(replace(receipt.matches[0], acquisition_fill_id="bad id"),
+                         receipt.matches[1]),
+            ),
+        )
+        for malformed in cases:
+            with self.subTest(malformed=malformed):
+                changed = replace(disposal, disposals=(malformed,))
+                result = project((snapshot, exposure, changed))
+                self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+                self.assertIsNone(result.actual)
+                self.assertIsNone(result.hypothetical)
+
+    def test_remaining_lot_malformed_and_unlinked_basis_abstains(self):
+        snapshot, exposure, disposal = make_evidence()
+        lot = disposal.remaining_lots[0]
+        cases = (
+            object(),
+            replace(lot, acquisition_order_id="bad id"),
+            replace(lot, scope=Scope("other", Environment.PAPER)),
+            replace(lot, venue="venue"),
+            replace(lot, symbol="AUD/AUD"),
+            replace(lot, instrument_digest="bad"),
+            replace(lot, acquired_at=T.replace(tzinfo=None)),
+            replace(lot, original_quantity=D("0")),
+            replace(lot, remaining_quantity=D("3")),
+            replace(lot, confirmed_at=T - timedelta(seconds=1)),
+        )
+        for malformed in cases:
+            with self.subTest(malformed=malformed):
+                changed = replace(disposal, remaining_lots=(malformed,))
+                result = project((snapshot, exposure, changed))
+                self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+                self.assertIsNone(result.actual)
+                self.assertIsNone(result.hypothetical)
+
+        unlinked = replace(lot, acquisition_order_id="unknown-order")
+        changed = replace(disposal, remaining_lots=(unlinked,))
+        result = project((snapshot, exposure, changed))
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.hypothetical)
+
+    def test_receipt_matches_must_link_to_actual_acquisition_identity(self):
+        snapshot, exposure, disposal = make_evidence()
+        receipt = disposal.disposals[0]
+        match = receipt.matches[0]
+        bad_match = replace(match, acquisition_order_id="unknown-order")
+        changed_receipt = replace(receipt, matches=(bad_match,) + receipt.matches[1:])
+        changed = replace(disposal, disposals=(changed_receipt,))
+        result = project((snapshot, exposure, changed))
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+        self.assertIsNone(result.hypothetical)
+
+    def test_disposal_report_metadata_and_totals_are_validated(self):
+        snapshot, exposure, disposal = make_evidence()
+        cases = (
+            replace(disposal, evidence_digest=None),
+            replace(disposal, evidence_digest="invalid"),
+            replace(disposal, unknown_reason="unexpected"),
+            replace(disposal, rounding_policy="different"),
+            replace(disposal, acquisition_evidence_digest=None),
+            replace(disposal, remaining_cost_basis_aud=1),
+            replace(disposal, realized_pnl_aud=1),
+            replace(disposal, disposals=[]),
+            replace(disposal, remaining_lots=[]),
+            replace(disposal, remaining_cost_basis_aud=D("30.02")),
+        )
+        for malformed in cases:
+            with self.subTest(malformed=malformed):
+                result = project(
+                    (snapshot, exposure, malformed),
+                    expected_disposal_digest=disposal.evidence_digest,
+                )
+                self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+                self.assertIsNone(result.actual)
+                self.assertIsNone(result.hypothetical)
+
+    def test_unknown_provenance_and_immutable_projection_receipt(self):
+        snapshot, exposure, disposal = make_evidence()
+        unknown_type = replace(disposal, known=1)
+        result = project((snapshot, exposure, unknown_type))
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIn(PortfolioReason.UNKNOWN_OR_INCOMPLETE_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+        self.assertIsNone(result.hypothetical)
+
+        incomplete = replace(disposal, acquisition_evidence_digest=None)
+        result = project((snapshot, exposure, incomplete))
+        self.assertIn(PortfolioReason.INCONSISTENT_EVIDENCE, result.reasons)
+        self.assertIsNone(result.actual)
+        self.assertIsNone(result.hypothetical)
+
+        complete = project((snapshot, exposure, disposal))
+        self.assertTrue(complete.available)
+        with self.assertRaises(FrozenInstanceError):
+            complete.projection_digest = "0" * 64
+        with self.assertRaises(FrozenInstanceError):
+            complete.hypothetical.realized_pnl_aud = D("0")
+        self.assertEqual(project((snapshot, exposure, disposal)), complete)
+
 
 if __name__ == "__main__":
     unittest.main()
