@@ -22,7 +22,8 @@ def admit(request=REQUEST, record=RECORD, payload=None):
     return admit_kraken_fixture(
         fixture() if payload is None else payload, mapping=MAPPING, fixture_id="synthetic-trades-a",
         observed_at=T0+timedelta(seconds=2), as_of=T0+timedelta(seconds=3),
-        max_source_age=timedelta(seconds=3), rights_request=request, current_rights=record,
+        checked_at=T0+timedelta(seconds=3), max_source_age=timedelta(seconds=3),
+        rights_request=request, current_rights=record,
     )
 
 

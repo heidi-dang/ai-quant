@@ -145,6 +145,8 @@ class PaperPostgresFixtureStore:
         record = parse_event_wire(raw)
         envelope, payload = record.to_pair()
         reservation_id = _identity(reservation_id)
+        if envelope.source_seq > 10000:
+            raise ValueError("Paper event sequence exceeds fixture replay bound")
         if envelope.scope != scope or envelope.correlation_id != reservation_id:
             raise ValueError("Paper event does not match reservation scope and identity")
         envelope_json = canonical_json(envelope.to_dict()).decode("utf-8")

@@ -1,5 +1,6 @@
 """Adversarial checks of synthetic candidate, wire replay and workflow composition."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, Inexact, Rounded, localcontext
@@ -69,6 +70,13 @@ class RecordingStore:
     def reserve(self, *args):
         self.reservations.append(args)
         return True
+
+    @contextmanager
+    def lock_reservation(self, *args):
+        yield
+
+    def read_events(self, *args):
+        return ()
 
     def settle(self, *args):
         self.settlements.append(args)
