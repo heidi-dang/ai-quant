@@ -35,7 +35,7 @@ class SimulatorParityTests(TestCase):
             self.assertEqual(first,qualify_simulator_parity(expected_suite_sha256=pin))
         with self.assertRaises(ValueError):
             qualify_simulator_parity(expected_suite_sha256="0"*64)
-        self.assertEqual(first.digest,"59f2ad0068df98b7306dc92175537fea2431b2c0ba1ef72ad4ba065729b8130a")
+        self.assertEqual(first.digest,"056ccf8d1cc570927ee396c63aacbc2e4a63d2706b3e0da8f44c401cc27a12d5")
         self.assertEqual(first.suite_sha256,pin)
 
     def test_independent_oracle_detects_adapter_cash_or_rejection_regression(self):
@@ -90,3 +90,61 @@ class SimulatorParityTests(TestCase):
             with patch.object(parity,"replay_order",side_effect=wrong_precision):
                 with self.assertRaisesRegex(ValueError,"Adapter output"):
                     qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+
+    def test_receipt_cannot_vacuously_pass_if_case_roster_or_digest_tampered(self):
+        from dataclasses import replace
+        baseline=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        for cases in ((),baseline.cases[:-1],tuple(reversed(baseline.cases)),
+                      (replace(baseline.cases[0],steps=baseline.cases[0].steps[:-1]),*baseline.cases[1:])):
+            with self.subTest(count=len(cases)):
+                self.assertFalse(replace(baseline,cases=cases).parity_matched)
+        self.assertFalse(replace(baseline,digest="0"*64).parity_matched)
+        self.assertFalse(replace(baseline,suite_sha256="0"*64).parity_matched)
+        self.assertTrue(baseline.verify_digest())
+        # Rehashing a complete but false pair cannot change the oracle.
+        first=baseline.cases[0].steps[0]
+        false=replace(first.expected,quantity_units=0)
+        case=replace(baseline.cases[0],steps=(replace(first,expected=false,observed=false),
+                                             *baseline.cases[0].steps[1:]))
+        cases=(case,*baseline.cases[1:])
+        from ai_quant import research_simulator_parity as parity
+        forged=replace(baseline,cases=cases,digest=parity._receipt_digest(baseline.suite_sha256,cases))
+        self.assertTrue(forged.verify_digest())
+        self.assertFalse(forged.parity_matched)
+        truncated=baseline.cases[:-1]
+        self.assertFalse(replace(baseline,cases=truncated,
+            digest=parity._receipt_digest(baseline.suite_sha256,truncated)).verify_digest())
+
+    def test_recovery_terminal_receipt_is_independently_checked_and_bound(self):
+        from dataclasses import replace
+        from decimal import Decimal
+        from ai_quant import research_simulator_parity as parity
+        baseline=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        original=parity.replay_recovery
+        for changes in ({"fee_aud":Decimal("0")},{"spent_aud":Decimal("0")},
+                        {"settlement_event_id":"wrong"},{"replay_hash":"0"*64}):
+            def wrong(*args,**kwargs):
+                result=original(*args,**kwargs)
+                if result.settlement is not None:
+                    return replace(result,settlement=replace(result.settlement,**changes))
+                return result
+            with patch.object(parity,"replay_recovery",side_effect=wrong):
+                altered=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+            with self.subTest(changes=changes):
+                self.assertFalse(altered.parity_matched)
+                self.assertNotEqual(altered.digest,baseline.digest)
+                self.assertFalse(altered.cases[-1].steps[-1].matched)
+
+    def test_recovery_cannot_substitute_wire_records(self):
+        from dataclasses import replace
+        from ai_quant import research_simulator_parity as parity
+        original=parity.replay_recovery
+        def wrong(*args,**kwargs):
+            result=original(*args,**kwargs)
+            if result.settlement is not None:
+                return replace(result,wire_records=result.wire_records[:-1])
+            return result
+        with patch.object(parity,"replay_recovery",side_effect=wrong):
+            receipt=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        self.assertFalse(receipt.parity_matched)
+        self.assertEqual(receipt.cases[-1].steps[-1].observed.status,"recovery-wire-mismatch")

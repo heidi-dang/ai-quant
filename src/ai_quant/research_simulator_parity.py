@@ -16,9 +16,9 @@ from uuid import UUID
 from ai_quant.contracts import SpotInstrument, canonical_hash
 from ai_quant.domain import Environment, Scope, SpotProposal
 from ai_quant.event_wire import serialize_event_wire
-from ai_quant.paper_event_replay import encode_event, replay_order
+from ai_quant.paper_event_replay import SettlementReceipt, encode_event, replay_order
 from ai_quant.paper_lifecycle import (
-    CancelEvent, CancelPhase, FillEvent, FinalizeEvent, PaperOrderIntent,
+    CancelEvent, CancelPhase, FillEvent, FinalizeEvent, OrderStatus, PaperOrderIntent,
 )
 from ai_quant.paper_recovery import (
     RecoveryEvent, RecoveryIntent, RecoveryKind, replay_recovery,
@@ -75,10 +75,11 @@ class ParityStep:
     observed: ParitySnapshot
     adapter_digest: str | None
     evidence_digest: str
+    settlement_digest: str | None = None
 
     @property
     def matched(self) -> bool:
-        return self.expected == self.observed
+        return _snapshot_exact(self.expected,self.observed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,9 +94,33 @@ class SimulatorParityReceipt:
     cases: tuple[ParityCase, ...]
     digest: str
 
+    def verify_digest(self) -> bool:
+        """Verify the exact ordered fixed case/step roster and content digest.
+
+        This is a content consistency check, not authentication or authority.
+        """
+        roster=tuple((name,len(script)) for name,script in _CASES)+(("unknown-recovery",10),)
+        if (type(self.suite_sha256) is not str or self.suite_sha256 != fixture_suite_digest()
+                or type(self.cases) is not tuple or len(self.cases) != len(roster)
+                or type(self.digest) is not str):
+            return False
+        for case,(name,count) in zip(self.cases,roster):
+            if (type(case) is not ParityCase or type(case.case_id) is not str or case.case_id != name
+                    or type(case.steps) is not tuple or len(case.steps) != count
+                    or any(type(step) is not ParityStep or type(step.expected) is not ParitySnapshot
+                           or type(step.observed) is not ParitySnapshot for step in case.steps)):
+                return False
+        try:
+            return self.digest == _receipt_digest(self.suite_sha256,self.cases)
+        except (TypeError,ValueError):
+            return False
+
     @property
     def parity_matched(self) -> bool:
-        return all(step.matched for case in self.cases for step in case.steps)
+        return (self.verify_digest()
+                and all(_snapshot_exact(expected,step.expected) and step.matched
+                        for case,script in zip(self.cases,_oracle_roster())
+                        for step,expected in zip(case.steps,script)))
 
     @property
     def actionable(self) -> bool:
@@ -208,6 +233,53 @@ def _oracle(prior, step, seen):
                           _COMMITMENT-spent if terminal else 0,count,terminal,not step.accept)
 
 
+def _snapshot_exact(left,right):
+    return type(left) is ParitySnapshot and type(right) is ParitySnapshot and all(
+        type(getattr(left,field.name)) is type(getattr(right,field.name))
+        and getattr(left,field.name)==getattr(right,field.name)
+        for field in fields(ParitySnapshot)
+    )
+
+
+def _oracle_roster():
+    """Reconstruct every expected row from the immutable independent script."""
+    initial=ParitySnapshot("open",0,0,0,0,_COMMITMENT,0,0,False)
+    for _,script in _CASES:
+        seen=set()
+        current=initial
+        rows=[]
+        for step in script:
+            current=_oracle(current,step,seen)
+            rows.append(current)
+        yield tuple(rows)
+    rows=[ParitySnapshot("unknown",0,0,0,0,_COMMITMENT,0,i,False)
+          for i in range(1,5)]
+    current=initial
+    seen=set()
+    for i,step in enumerate(_CANCEL,5):
+        current=_oracle(current,step,seen)
+        rows.append(ParitySnapshot("unknown",current.quantity_units,current.principal_units,
+                    current.fee_units,current.spent_units,_COMMITMENT,0,i,False))
+    rows.append(ParitySnapshot("reconciled",current.quantity_units,current.principal_units,
+                current.fee_units,current.spent_units,0,_COMMITMENT-current.spent_units,10,True))
+    yield tuple(rows)
+
+
+def _settlement_digest(receipt):
+    if receipt is None:
+        return None
+    if type(receipt) is not SettlementReceipt:
+        raise ValueError("Typed adapter settlement receipt required")
+    return canonical_hash({"kind":"synthetic-simulator-settlement-v1",
+        "order_id":receipt.order_id,"scope":{"sleeve":receipt.scope.sleeve,
+            "environment":receipt.scope.environment.value},
+        "status":receipt.status.value,"terminal_status":receipt.terminal_status,
+        "event_id":receipt.settlement_event_id,"replay_hash":receipt.replay_hash,
+        "reservation":_units(receipt.reservation_aud,16),"principal":_units(receipt.spend_aud,16),
+        "fee":_units(receipt.fee_aud,16),"spent":_units(receipt.spent_aud,16),
+        "releasable":_units(receipt.releasable_aud,16)})
+
+
 def _snapshot(result):
     state=result.state
     fee=_units(state.fees_aud,16)
@@ -242,6 +314,7 @@ def _case(intent,instrument,name,script):
         pairs.append(encode_event(event,observed_at=event.occurred_at))
         duplicate=step.accept and step.event in seen
         expected=_oracle(expected,step,seen)
+        settlement_digest=None
         try:
             result=replay_order(intent,pairs,instrument=instrument)
         except (ValueError,TypeError):
@@ -250,10 +323,11 @@ def _case(intent,instrument,name,script):
         else:
             observed=_snapshot(result)
             adapter_digest=result.replay_hash
+            settlement_digest=_settlement_digest(result.settlement)
             if duplicate and adapter_digest != rows[-1].adapter_digest:
                 observed=ParitySnapshot(**{**_body(observed),"status":"duplicate-hash-mismatch"})
         rows.append(ParityStep(expected,observed,adapter_digest,
-                    canonical_hash([pair[0].to_dict() for pair in pairs])))
+                    canonical_hash([pair[0].to_dict() for pair in pairs]),settlement_digest))
     return ParityCase(name,tuple(rows))
 
 
@@ -277,19 +351,39 @@ def _recovery(intent,instrument):
                     len(controls),terminal)
         # Recovery exposes cash spent, not separate fill quantity or fee.
         # Use independently replayed canonical wire prefix for those fields.
-        actual=_snapshot(replay_order(intent,pairs,instrument=instrument))
+        replay=replay_order(intent,pairs,instrument=instrument)
+        actual=_snapshot(replay)
         observed=ParitySnapshot(state.status.value,actual.quantity_units,actual.principal_units,
                     actual.fee_units,_units(state.observed_spent_aud,16),
                     _units(state.retained_commitment_aud,16),_units(state.releasable_aud,16),
                     len(state.journal),state.settlement is not None)
+        # Verify recovery's actual observed wire records, rather than silently
+        # substituting the supplied input history for its reported quantities.
+        if state.wire_records != tuple(serialize_event_wire(*pair) for pair in pairs):
+            observed=ParitySnapshot(**{**_body(observed),"status":"recovery-wire-mismatch"})
+        if terminal and state.settlement is not None:
+            receipt=state.settlement
+            # Quantity is carried by the exact wire evidence and independently
+            # checked above; the settlement itself contains only AUD terms.
+            if (receipt.order_id != intent.order_id or receipt.scope != intent.scope
+                    or receipt.status is not OrderStatus.CANCELLED
+                    or receipt.terminal_status != "cancelled"
+                    or receipt.replay_hash != replay.replay_hash
+                    or receipt.settlement_event_id != pairs[-1][0].event_id
+                    or (_units(receipt.reservation_aud,16),_units(receipt.spend_aud,16),
+                        _units(receipt.fee_aud,16),_units(receipt.spent_aud,16),
+                        _units(receipt.releasable_aud,16)) !=
+                       (_COMMITMENT,lifecycle.principal_units,lifecycle.fee_units,
+                        lifecycle.spent_units,expected.released_units)):
+                observed=ParitySnapshot(**{**_body(observed),"status":"recovery-settlement-mismatch"})
         if state.can_resubmit:
             observed=ParitySnapshot(**{**_body(observed),"status":"unexpected-resubmit"})
         rows.append(ParityStep(expected,observed,state.checkpoint_digest,
                     canonical_hash([{"id":item.event_id,"sequence":item.sequence,
                         "observed_at":item.observed_at,"kind":item.kind.value,
                         "wire":None if item.wire_record is None else sha256(item.wire_record).hexdigest(),
-                        "proof":None if item.terminal_proof is None else item.terminal_proof.replay_hash}
-                        for item in controls])))
+                        "proof":_settlement_digest(item.terminal_proof)}
+                        for item in controls]),_settlement_digest(state.settlement)))
     for kind in (RecoveryKind.ATTEMPT_RECORDED,RecoveryKind.ACK_LOST,RecoveryKind.RESTARTED,
                  RecoveryKind.RECONNECTED):
         record(kind)
@@ -312,9 +406,13 @@ def qualify_simulator_parity(*,expected_suite_sha256: str) -> SimulatorParityRec
     intent,instrument=_intent()
     cases=tuple(_case(intent,instrument,name,script) for name,script in _CASES)
     cases+=(_recovery(intent,instrument),)
-    digest=canonical_hash({"kind":"synthetic-simulator-parity-receipt-v1","suite":pin,
+    return SimulatorParityReceipt(pin,cases,_receipt_digest(pin,cases))
+
+
+def _receipt_digest(pin,cases):
+    return canonical_hash({"kind":"synthetic-simulator-parity-receipt-v2","suite":pin,
         "cases":[[case.case_id,[{"expected":_body(step.expected),"observed":_body(step.observed),
-                "adapter_digest":step.adapter_digest,"evidence_digest":step.evidence_digest}
+                "adapter_digest":step.adapter_digest,"evidence_digest":step.evidence_digest,
+                "settlement_digest":step.settlement_digest}
                 for step in case.steps]] for case in cases],
         "actionable":False,"external_adapter_qualified":False})
-    return SimulatorParityReceipt(pin,cases,digest)
