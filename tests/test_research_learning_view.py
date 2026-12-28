@@ -11,6 +11,7 @@ from ai_quant.research_learning_view import (
     EvidenceProvenance,
     EvidenceStatus,
     LearningEvidence,
+    LearningFreshnessPolicy,
     LearningReceiptPin,
     LearningSubject,
     ProvenanceOrigin,
@@ -42,9 +43,21 @@ def provenance(*, recorded_at=NOW - timedelta(minutes=1), source_id="fixture-sou
 def receipt(*, receipt_id="receipt-1", kind=EvidenceKind.EXERCISE,
             evidence_id="exercise-1", subject_id="subject-1",
             status=EvidenceStatus.VERIFIED, submitted_at=NOW - timedelta(seconds=30),
-            scope=SCOPE, source=None):
+            scope=SCOPE, source=None, learner_id="synthetic-learner-1",
+            worksheet_id=None, worksheet_sha256=None, work_observed_at=None):
     source = (provenance(recorded_at=min(NOW - timedelta(minutes=1), submitted_at))
               if source is None else source)
+    if kind is EvidenceKind.EXERCISE:
+        worksheet_id = f"fixture-worksheet-{subject_id}-{evidence_id}" \
+            if worksheet_id is None else worksheet_id
+        worksheet_sha256 = canonical_hash({
+            "fixture_worksheet": worksheet_id,
+            "exercise_id": evidence_id,
+        }) if worksheet_sha256 is None else worksheet_sha256
+        work_observed_at = submitted_at - timedelta(seconds=1) \
+            if work_observed_at is None else work_observed_at
+    else:
+        learner_id = worksheet_id = worksheet_sha256 = work_observed_at = None
     values = {
         "receipt_id": receipt_id,
         "kind": kind,
@@ -54,6 +67,10 @@ def receipt(*, receipt_id="receipt-1", kind=EvidenceKind.EXERCISE,
         "status": status,
         "submitted_at": submitted_at,
         "provenance": source,
+        "learner_id": learner_id,
+        "worksheet_id": worksheet_id,
+        "worksheet_sha256": worksheet_sha256,
+        "work_observed_at": work_observed_at,
     }
     wire = {
         "kind": "synthetic-learning-evidence-v1",
@@ -65,6 +82,10 @@ def receipt(*, receipt_id="receipt-1", kind=EvidenceKind.EXERCISE,
         "status": status.value,
         "submitted_at": submitted_at,
         "provenance_sha256": source.provenance_sha256,
+        "learner_id": learner_id,
+        "worksheet_id": worksheet_id,
+        "worksheet_sha256": worksheet_sha256,
+        "work_observed_at": work_observed_at,
     }
     return LearningEvidence(**values, receipt_sha256=canonical_hash(wire))
 
@@ -87,9 +108,12 @@ def curriculum_digest(subjects, *, scope=SCOPE):
     })
 
 
-def project(receipts=(), *, now=NOW, subjects=None, **changes):
+def project(receipts=(), *, now=NOW, subjects=None,
+            freshness_policy=None, learner_id="synthetic-learner-1", **changes):
     submitted = tuple(receipts)
     declared_subjects = curriculum() if subjects is None else subjects
+    freshness_policy = (LearningFreshnessPolicy("fixture-default", timedelta(days=1))
+                        if freshness_policy is None else freshness_policy)
     values = dict(
         scope=SCOPE,
         curriculum=declared_subjects,
@@ -99,8 +123,10 @@ def project(receipts=(), *, now=NOW, subjects=None, **changes):
         expected_receipt_roster_sha256=learning_receipt_roster_sha256(
             tuple(learning_receipt_pin(item) for item in submitted)
         ),
+        expected_synthetic_learner_id=learner_id,
+        freshness_policy=freshness_policy,
+        expected_freshness_policy_sha256=getattr(freshness_policy, "sha256", DIGEST),
         now=now,
-        max_age=timedelta(days=1),
     )
     values.update(changes)
     return project_learning_dashboard(**values)
@@ -272,11 +298,135 @@ class ResearchLearningViewTests(unittest.TestCase):
         with self.assertRaises((FrozenInstanceError, AttributeError)):
             first.promotion_enabled = True
         with self.assertRaises(ValueError):
-            project((evidence,), max_age=timedelta(days=367))
+            LearningFreshnessPolicy("fixture-too-old", timedelta(days=367))
         with self.assertRaises(ValueError):
-            project((evidence,), max_age=timedelta(seconds=1, microseconds=1))
+            LearningFreshnessPolicy(
+                "fixture-fractional", timedelta(seconds=1, microseconds=1)
+            )
         with self.assertRaises(ValueError):
             replace(first, actions_enabled=True)
+
+    def test_exercise_receipts_require_one_learner_and_distinct_pinned_worksheets(self):
+        first = receipt()
+        second = receipt(
+            receipt_id="receipt-2",
+            evidence_id="exercise-2",
+            worksheet_id="fixture-worksheet-1",
+            worksheet_sha256=first.worksheet_sha256,
+        )
+        with self.assertRaisesRegex(ValueError, "worksheet"):
+            project((first, second))
+
+        expected_unique = receipt(receipt_id="receipt-2", evidence_id="exercise-2")
+        expected_pins = (
+            learning_receipt_pin(first),
+            learning_receipt_pin(expected_unique),
+        )
+        altered_work = receipt(
+            receipt_id="receipt-2",
+            evidence_id="exercise-2",
+            worksheet_id="fixture-worksheet-altered",
+        )
+        with self.assertRaisesRegex(ValueError, "complete ordered expected roster"):
+            project(
+                (first, altered_work),
+                expected_receipt_pins=expected_pins,
+                expected_receipt_roster_sha256=learning_receipt_roster_sha256(
+                    expected_pins
+                ),
+            )
+
+        for duplicate_work in (
+            receipt(
+                receipt_id="receipt-2",
+                evidence_id="exercise-2",
+                worksheet_id=first.worksheet_id,
+                worksheet_sha256=canonical_hash({"worksheet": "distinct"}),
+            ),
+            receipt(
+                receipt_id="receipt-2",
+                evidence_id="exercise-2",
+                worksheet_id="fixture-worksheet-distinct",
+                worksheet_sha256=first.worksheet_sha256,
+            ),
+        ):
+            with self.subTest(duplicate_work=duplicate_work), \
+                    self.assertRaisesRegex(ValueError, "worksheet"):
+                project((first, duplicate_work))
+
+        mixed = receipt(receipt_id="receipt-2", evidence_id="exercise-2",
+                        learner_id="synthetic-learner-other")
+        with self.assertRaisesRegex(ValueError, "learner"):
+            project((first, mixed))
+
+        # Publication provenance can be reused: only per-exercise work sheets
+        # must be distinct.
+        valid = receipt(receipt_id="receipt-2", evidence_id="exercise-2",
+                        source=first.provenance)
+        result = project((first, valid))
+        self.assertEqual(result.verified_exercise_receipt_count, 2)
+
+    def test_exact_freshness_policy_is_pinned_and_bound_into_projection_digest(self):
+        observed_recently = receipt(
+            work_observed_at=NOW - timedelta(seconds=10),
+            submitted_at=NOW - timedelta(seconds=1),
+        )
+        strict = LearningFreshnessPolicy("fixture-strict", timedelta(seconds=5))
+        relaxed = LearningFreshnessPolicy("fixture-relaxed", timedelta(seconds=20))
+
+        strict_result = project((observed_recently,), freshness_policy=strict)
+        self.assertEqual(strict_result.verified_exercise_receipt_count, 0)
+        with self.assertRaisesRegex(ValueError, "[Ff]reshness policy"):
+            project(
+                (observed_recently,),
+                freshness_policy=relaxed,
+                expected_freshness_policy_sha256=strict.sha256,
+            )
+
+        relaxed_result = project((observed_recently,), freshness_policy=relaxed)
+        self.assertEqual(relaxed_result.verified_exercise_receipt_count, 1)
+        self.assertNotEqual(strict_result.sha256, relaxed_result.sha256)
+        self.assertEqual(strict_result.synthetic_learner_id, "synthetic-learner-1")
+        self.assertEqual(strict_result.freshness_policy_sha256, strict.sha256)
+
+        same_state_evidence = receipt(
+            submitted_at=NOW - timedelta(seconds=1),
+            work_observed_at=NOW - timedelta(seconds=1),
+        )
+        same_state_strict = project((same_state_evidence,), freshness_policy=strict)
+        same_state_relaxed = project((same_state_evidence,), freshness_policy=relaxed)
+        self.assertEqual(same_state_strict.subjects, same_state_relaxed.subjects)
+        self.assertNotEqual(same_state_strict.sha256, same_state_relaxed.sha256)
+
+        no_receipts_default_learner = project(())
+        no_receipts_other_learner = project((), learner_id="synthetic-learner-2")
+        self.assertNotEqual(no_receipts_default_learner.sha256,
+                            no_receipts_other_learner.sha256)
+
+    def test_recent_submission_cannot_refresh_stale_work_observation(self):
+        resubmitted = receipt(
+            submitted_at=NOW - timedelta(seconds=1),
+            work_observed_at=NOW - timedelta(days=2),
+            source=provenance(recorded_at=NOW - timedelta(days=3)),
+        )
+        result = project((resubmitted,))
+        self.assertEqual(result.stale_receipt_count, 1)
+        self.assertEqual(result.verified_exercise_receipt_count, 0)
+        self.assertEqual(result.receipts[0].submitted_at, resubmitted.submitted_at)
+        self.assertEqual(result.receipts[0].work_observed_at,
+                         resubmitted.work_observed_at)
+
+    def test_projection_requires_well_formed_learner_and_pinned_policy(self):
+        evidence = receipt()
+        with self.assertRaises((TypeError, ValueError)):
+            project((evidence,), learner_id="bad learner")
+        with self.assertRaises(TypeError):
+            project((evidence,), freshness_policy=object())
+        with self.assertRaises(ValueError):
+            project(
+                (evidence,),
+                expected_freshness_policy_sha256="not-a-sha256",
+            )
 
 
 if __name__ == "__main__":

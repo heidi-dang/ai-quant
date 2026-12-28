@@ -1,5 +1,6 @@
 """Additional public-contract tests for the synthetic learning projection."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import unittest
 
@@ -10,6 +11,7 @@ from ai_quant.research_learning_view import (
     EvidenceProvenance,
     EvidenceStatus,
     LearningEvidence,
+    LearningFreshnessPolicy,
     LearningReceiptPin,
     LearningSubject,
     ProvenanceOrigin,
@@ -52,10 +54,25 @@ def make_evidence(
     submitted_at=NOW - timedelta(seconds=5),
     scope=SCOPE,
     provenance=None,
+    learner_id="synthetic-learner-1",
+    worksheet_id=None,
+    worksheet_sha256=None,
+    work_observed_at=None,
 ):
     source = make_provenance(recorded_at=min(NOW - timedelta(seconds=10), submitted_at)) \
         if provenance is None else provenance
     named_subject = subject_id if kind is EvidenceKind.EXERCISE else None
+    if kind is EvidenceKind.EXERCISE:
+        worksheet_id = f"fixture-worksheet-{named_subject}-{evidence_id}" \
+            if worksheet_id is None else worksheet_id
+        worksheet_sha256 = canonical_hash({
+            "fixture_worksheet": worksheet_id,
+            "exercise_id": evidence_id,
+        }) if worksheet_sha256 is None else worksheet_sha256
+        work_observed_at = submitted_at - timedelta(seconds=1) \
+            if work_observed_at is None else work_observed_at
+    else:
+        learner_id = worksheet_id = worksheet_sha256 = work_observed_at = None
     preimage = {
         "kind": "synthetic-learning-evidence-v1",
         "receipt_id": receipt_id,
@@ -66,6 +83,10 @@ def make_evidence(
         "status": status.value,
         "submitted_at": submitted_at,
         "provenance_sha256": source.provenance_sha256,
+        "learner_id": learner_id,
+        "worksheet_id": worksheet_id,
+        "worksheet_sha256": worksheet_sha256,
+        "work_observed_at": work_observed_at,
     }
     return LearningEvidence(
         receipt_id=receipt_id,
@@ -77,6 +98,10 @@ def make_evidence(
         submitted_at=submitted_at,
         provenance=source,
         receipt_sha256=canonical_hash(preimage),
+        learner_id=learner_id,
+        worksheet_id=worksheet_id,
+        worksheet_sha256=worksheet_sha256,
+        work_observed_at=work_observed_at,
     )
 
 
@@ -93,10 +118,14 @@ def make_curriculum(scope=SCOPE):
     return subjects, digest
 
 
-def project(receipts=(), *, scope=SCOPE, curriculum=None, **changes):
+def project(receipts=(), *, scope=SCOPE, curriculum=None, max_age=None,
+            freshness_policy=None, learner_id="synthetic-learner-1", **changes):
     declared, digest = make_curriculum(scope) if curriculum is None else curriculum
     submitted = tuple(receipts)
     pins = tuple(learning_receipt_pin(item) for item in submitted)
+    if freshness_policy is None:
+        age = timedelta(days=1) if max_age is None else max_age
+        freshness_policy = LearningFreshnessPolicy("fixture-policy", age)
     values = {
         "scope": scope,
         "curriculum": declared,
@@ -104,8 +133,10 @@ def project(receipts=(), *, scope=SCOPE, curriculum=None, **changes):
         "receipts": submitted,
         "expected_receipt_pins": pins,
         "expected_receipt_roster_sha256": learning_receipt_roster_sha256(pins),
+        "expected_synthetic_learner_id": learner_id,
+        "freshness_policy": freshness_policy,
+        "expected_freshness_policy_sha256": freshness_policy.sha256,
         "now": NOW,
-        "max_age": timedelta(days=1),
     }
     values.update(changes)
     return project_learning_dashboard(**values)
@@ -185,8 +216,40 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
             LearningReceiptPin(
                 "pin-1", EvidenceKind.EXERCISE, "exercise-1", "subject-1",
                 SCOPE, "verified", NOW, DIGEST, DIGEST,
+                "synthetic-learner-1", "fixture-worksheet-1", DIGEST, NOW,
             )
         self.assertEqual(pin.receipt_id, evidence.receipt_id)
+
+    def test_work_bindings_and_freshness_policy_reject_malformed_values(self):
+        evidence = make_evidence()
+        for field, value, error in (
+            ("learner_id", "ordinary-user", ValueError),
+            ("worksheet_id", "worksheet-unscoped", ValueError),
+            ("worksheet_sha256", "not-a-digest", ValueError),
+            ("work_observed_at", None, TypeError),
+            ("work_observed_at", evidence.submitted_at + timedelta(seconds=1), ValueError),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(error):
+                replace(evidence, **{field: value})
+
+        pin = learning_receipt_pin(evidence)
+        with self.assertRaises(ValueError):
+            replace(pin, worksheet_sha256="not-a-digest")
+        with self.assertRaises(ValueError):
+            replace(pin, learner_id="ordinary-user")
+
+        experiment = make_evidence(
+            kind=EvidenceKind.EXPERIMENT,
+            evidence_id="experiment-1",
+            subject_id=None,
+        )
+        with self.assertRaisesRegex(ValueError, "Only exercise evidence"):
+            replace(experiment, work_observed_at=NOW)
+
+        with self.assertRaises(ValueError):
+            LearningFreshnessPolicy("bad policy id", timedelta(seconds=1))
+        with self.assertRaises(TypeError):
+            LearningFreshnessPolicy("fixture-policy", 1)
 
     def test_receipt_roster_requires_a_bounded_tuple_of_validated_pins(self):
         pin = learning_receipt_pin(make_evidence())
@@ -200,6 +263,7 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
     def test_maximum_age_and_exact_staleness_cutoff_are_inclusive(self):
         at_cutoff = make_evidence(
             submitted_at=NOW - timedelta(days=366),
+            work_observed_at=NOW - timedelta(days=366),
             provenance=make_provenance(recorded_at=NOW - timedelta(days=366)),
         )
         result = project((at_cutoff,), max_age=timedelta(days=366))
@@ -208,6 +272,7 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
 
         just_before = make_evidence(
             submitted_at=NOW - timedelta(days=366, microseconds=1),
+            work_observed_at=NOW - timedelta(days=366, microseconds=1),
             provenance=make_provenance(
                 recorded_at=NOW - timedelta(days=366, microseconds=1)
             ),
@@ -241,7 +306,13 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
                 expected_receipt_pins=(pin,),
                 expected_receipt_roster_sha256=learning_receipt_roster_sha256((pin,)),
                 now=NOW,
-                max_age=timedelta(days=1),
+                expected_synthetic_learner_id="synthetic-learner-1",
+                freshness_policy=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ),
+                expected_freshness_policy_sha256=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ).sha256,
             )
         with self.assertRaises(TypeError):
             project((object(),))
@@ -327,6 +398,7 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
             LearningReceiptPin(
                 "receipt-1", EvidenceKind.EXERCISE, "exercise-1", "subject-1",
                 "fixture-research", EvidenceStatus.VERIFIED, NOW, DIGEST, DIGEST,
+                "synthetic-learner-1", "fixture-worksheet-1", DIGEST, NOW,
             )
 
         subjects, curriculum_sha256 = make_curriculum()
@@ -347,7 +419,13 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
                 expected_receipt_pins=(),
                 expected_receipt_roster_sha256=learning_receipt_roster_sha256(()),
                 now=NOW,
-                max_age=timedelta(days=1),
+                expected_synthetic_learner_id="synthetic-learner-1",
+                freshness_policy=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ),
+                expected_freshness_policy_sha256=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ).sha256,
             )
         with self.assertRaisesRegex(ValueError, "evidence scope mismatch"):
             project_learning_dashboard(
@@ -360,7 +438,13 @@ class ResearchLearningViewAdditionalTests(unittest.TestCase):
                     expected_pins
                 ),
                 now=NOW,
-                max_age=timedelta(days=1),
+                expected_synthetic_learner_id="synthetic-learner-1",
+                freshness_policy=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ),
+                expected_freshness_policy_sha256=LearningFreshnessPolicy(
+                    "fixture-policy", timedelta(days=1)
+                ).sha256,
             )
 
 
