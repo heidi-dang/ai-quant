@@ -265,3 +265,79 @@ class DotClientTests(unittest.TestCase):
         ):
             req,raw=response(op,target)
             self.assertIs(validate(req,edit(raw,change)).status,ReadStatus.MALFORMED)
+
+    def test_exact_aud_asset_and_bounded_job_fence_contract(self):
+        req,raw=response(ReadOperation.MARKET_HEALTH,"synthetic-book")
+        for symbol in ("TEST/USD","AUD/AUD","TEST_/AUD","test/AUD","A"*33+"/AUD"):
+            with self.subTest(symbol=symbol):
+                self.assertIs(validate(req,edit(raw,lambda b:b["result"].update(symbol=symbol))).status,
+                              ReadStatus.MALFORMED)
+        req,raw=response(ReadOperation.JOB_STATUS,REQUEST.job_id)
+        for epoch in (11,0,True):
+            with self.subTest(epoch=epoch):
+                self.assertIs(validate(req,edit(raw,lambda b:b["result"].update(fence_epoch=epoch))).status,
+                              ReadStatus.MALFORMED)
+
+    def test_detached_ok_receipt_requires_correlation_and_bounded_typed_payload(self):
+        req,raw=response()
+        original=validate(req,raw)
+        for changes in ({"correlation_id":None},{"correlation_id":0},{"response_sha256":None},
+                        {"payload_bytes":b" "* (MAX_RESPONSE_BYTES+1)},
+                        {"payload_bytes":canonical_json({"unexpected":True})},
+                        {"checked_at":NOW+timedelta(seconds=11)}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(original,**changes)
+
+    def test_detached_receipt_recomputation_requires_independent_context_and_bytes(self):
+        from ai_quant.research_dot_client import verify_read_receipt
+        req,raw=response()
+        original=validate(req,raw)
+        args=dict(request=req,correlation_id=7,expected_observed_at=NOW,checked_at=NOW,
+            max_age=timedelta(seconds=10),expected_receipt_sha256=original.sha256)
+        self.assertTrue(verify_read_receipt(original,raw,**args))
+        self.assertFalse(verify_read_receipt(original,raw,**(args|{"expected_receipt_sha256":"f"*64})))
+        altered=replace(original,response_sha256="f"*64)
+        self.assertFalse(verify_read_receipt(altered,raw,**(args|{"expected_receipt_sha256":altered.sha256})))
+        self.assertFalse(verify_read_receipt(original,raw,**(args|{"checked_at":NOW+timedelta(seconds=1)})))
+        denied=edit(raw,lambda b:b["result"].update(scope={"sleeve":"other","environment":"historical"}))
+        self.assertFalse(verify_read_receipt(original,denied,**args))
+
+    def test_receipt_constructor_checks_typed_metadata_and_non_success_payload(self):
+        from ai_quant.research_dot_client import verify_read_receipt
+        req,raw=response()
+        result=validate(req,raw)
+        for changes in (
+            {"status":ReadStatus.CONNECTED},{"age_ms":-1},{"error_code":"!"},
+            {"observed_at":None},{"observed_at":None,"age_ms":None},
+            {"status":ReadStatus.DENIED},
+            {"status":ReadStatus.OUTAGE,"observed_at":None,"age_ms":None,
+             "payload_bytes":None,"correlation_id":None},
+        ):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                replace(result,**changes)
+        self.assertFalse(verify_read_receipt(None,raw,request=req,correlation_id=7,
+            expected_observed_at=NOW,checked_at=NOW,max_age=timedelta(seconds=10),
+            expected_receipt_sha256=result.sha256))
+
+    def test_genuine_job_fence_boundary_and_requeued_fence(self):
+        from ai_quant.research_jobs import JobEventKind, FailureCode, replay_job
+        from tests.unit.test_research_jobs import T,event
+        request=replace(REQUEST,max_attempts=10)
+        events=[]
+        for fence in range(1,11):
+            events.append(replace(event(len(events)+1,JobEventKind.CLAIM,2*fence-1,fence=fence),
+                                  request_digest=request.request_digest))
+            if fence<10:
+                events.append(replace(event(len(events)+1,JobEventKind.FAIL,2*fence,fence=fence,
+                    failure=FailureCode.WORKER_ERROR),request_digest=request.request_digest))
+        for count,checked,expected_status,expected_epoch in (
+                (0,T,"queued",0),(2,T+timedelta(seconds=2),"queued",1),
+                (19,T+timedelta(seconds=19),"running",10)):
+            actual=replay_job(request,tuple(events[:count]),now=checked)
+            ctx=replace(context(now=max(checked,NOW)),jobs=(actual,),markets=())
+            c=client(ctx)
+            c.connect()
+            report=c.job_status(uid(count+1),request.job_id,now=ctx.assessed_at)
+            self.assertIs(report.status,ReadStatus.OK)
+            self.assertEqual(report.payload["status"],expected_status)
+            self.assertEqual(report.payload["fence_epoch"],expected_epoch)

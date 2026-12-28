@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from hashlib import sha256
+import hmac
 import json
 import re
 from uuid import UUID
@@ -24,7 +25,8 @@ from ai_quant.research_mcp_fixture import (
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _VENUE = re.compile(r"synthetic-[A-Za-z0-9_.-]{1,54}")
-_SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,31}/[A-Z0-9][A-Z0-9.-]{0,31}")
+_SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,31}/AUD")
+_MAX_JOB_FENCE_EPOCH = 10
 _UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 _MAX_AGE = timedelta(seconds=60)
 _MS = timedelta(milliseconds=1)
@@ -177,6 +179,46 @@ class ReadReceipt:
     payload_bytes: bytes | None = None
     error_code: str | None = None
 
+    def __post_init__(self):
+        if (type(self.request) is not ReadRequest or type(self.status) is not ReadStatus
+                or self.status is ReadStatus.CONNECTED):
+            raise ValueError("Explicit typed read receipt required")
+        expected,checked=(utc_time(value) for value in (self.expected_observed_at,self.checked_at))
+        object.__setattr__(self,"expected_observed_at",expected)
+        object.__setattr__(self,"checked_at",checked)
+        _age_bound(self.max_age)
+        if self.correlation_id is not None and (
+                type(self.correlation_id) is not int or not 1<=self.correlation_id<=MAX_MESSAGES):
+            raise ValueError("Bounded receipt correlation required")
+        if self.age_ms is not None and (type(self.age_ms) is not int or not 0<=self.age_ms<=2**63-1):
+            raise ValueError("Bounded receipt age required")
+        for pin in (self.provenance_sha256,self.response_sha256):
+            if pin is not None:
+                _digest(pin)
+        if self.error_code is not None and (type(self.error_code) is not str
+                or re.fullmatch(r"[a-z][a-z0-9_]{0,63}",self.error_code) is None):
+            raise ValueError("Explicit bounded receipt error required")
+        if self.observed_at is not None:
+            observed=utc_time(self.observed_at)
+            if observed!=expected or observed>checked or self.correlation_id is None or self.response_sha256 is None:
+                raise ValueError("Receipt observation must match pinned response and cutoff")
+            object.__setattr__(self,"observed_at",observed)
+        elif self.age_ms is not None or self.provenance_sha256 is not None:
+            raise ValueError("Source quality requires an observed response")
+        if self.status is ReadStatus.OK:
+            if (self.correlation_id is None or self.observed_at is None
+                    or self.response_sha256 is None or type(self.age_ms) is not int
+                    or self.error_code is not None):
+                raise ValueError("Successful receipt requires correlated complete evidence")
+            payload=_decode(self.payload_bytes)
+            source=_validate_payload(self.request,payload,self.observed_at,self.age_ms,self.provenance_sha256)
+            if checked-source>self.max_age:
+                raise ValueError("Successful receipt source exceeds freshness limit")
+        elif self.payload_bytes is not None:
+            raise ValueError("Non-successful receipt cannot expose result payload")
+        if self.correlation_id is None and self.response_sha256 is not None:
+            raise ValueError("Local receipt cannot claim a correlated response")
+
     @property
     def scope(self):
         return self.request.scope
@@ -230,7 +272,11 @@ def _validate_payload(request, payload, observed, age, provenance):
         if payload["job_id"]!=request.target:
             raise _Mismatch("Reply job differs from request")
         if (payload["status"] not in tuple(status.value for status in JobStatus)
-                or type(payload["fence_epoch"]) is not int or payload["fence_epoch"]<0
+                or type(payload["fence_epoch"]) is not int
+                or not 0<=payload["fence_epoch"]<=_MAX_JOB_FENCE_EPOCH
+                or (payload["fence_epoch"]==0 and payload["status"] in (
+                    JobStatus.RUNNING.value,JobStatus.LEASE_EXPIRED.value,
+                    JobStatus.SUCCEEDED.value,JobStatus.FAILED.value))
                 or payload["synthetic"] is not True):
             raise _Malformed("Unexpected job metadata")
         _digest(payload["journal_digest"])
@@ -354,6 +400,24 @@ def validate_read_response(raw: bytes | None, *, request: ReadRequest, correlati
     except (TypeError,ValueError,UnicodeError):
         return receipt(ReadStatus.MALFORMED)
 
+
+
+def verify_read_receipt(receipt: ReadReceipt, raw: bytes | None, *, request: ReadRequest,
+                        correlation_id: int, expected_observed_at: datetime, checked_at: datetime,
+                        max_age: timedelta, expected_receipt_sha256: str) -> bool:
+    """Verify detached response-based evidence by independent exact re-parsing.
+
+    This does not verify local session-only receipts, which have no correlation
+    or response bytes. A matching digest authenticates no external server.
+    """
+    _digest(expected_receipt_sha256)
+    if type(receipt) is not ReadReceipt:
+        return False
+    recomputed=validate_read_response(raw,request=request,correlation_id=correlation_id,
+        expected_observed_at=expected_observed_at,checked_at=checked_at,max_age=max_age)
+    return (receipt==recomputed and
+            hmac.compare_digest(recomputed.sha256,expected_receipt_sha256) and
+            hmac.compare_digest(receipt.sha256,expected_receipt_sha256))
 
 def _catalog_schema(name):
     properties={"schema_version":{"type":"integer","const":1},
