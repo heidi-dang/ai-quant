@@ -234,7 +234,7 @@ def reconcile_terminal(scope: Scope, expected_venue: str, opening_cash_aud: Deci
     """Compare independently observed positions, order settlements and cash.
 
     The expected venue is an explicit operator-selected synthetic fixture
-    namespace; existing PositionEvidence is scoped by sleeve, not venue.
+    namespace; derived acquisitions must match that venue as well as sleeve.
     Nothing here authenticates a venue or claims that a DB is reconciled.
     Incomplete/invalid evidence or ambiguous identity is UNKNOWN; valid
     complete observations with disagreement are DISCREPANCY.
@@ -287,6 +287,11 @@ def reconcile_terminal(scope: Scope, expected_venue: str, opening_cash_aud: Deci
     if expected is not None and observed.position_evidence_digest != expected.evidence_digest:
         add("position_digest_mismatch", "snapshot", "position_evidence_digest",
             expected.evidence_digest, observed.position_evidence_digest)
+
+    if expected is not None:
+        for row in expected.acquisitions:
+            if row.venue != expected_venue:
+                add("acquisition_venue_mismatch", row.order_id, "venue", expected_venue, row.venue)
 
     observed_positions = {}
     observed_orders = {}

@@ -19,10 +19,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ("__init__", "domain", "contracts", "source_policy", "dataset_manifest",
-            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline")
+            "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline", "research_validation")
 AUTHORITY = ("risk", "paper_candidate", "paper_lifecycle",
              "paper_postgres", "paper_workflow", "paper_durable", "paper_authorized",
-             "paper_mandate", "paper_positions")
+             "paper_mandate", "paper_positions", "paper_risk_snapshot", "paper_reconciliation")
 STANDARD = {
     "dataclasses", "datetime", "decimal", "enum", "hashlib", "hmac", "json",
     "os", "pathlib", "re", "stat", "typing", "uuid",
@@ -207,7 +207,8 @@ def postgres_fixture():
              "-w", "start"])
         for filename in ("0001_paper_ledger.sql", "0002_paper_settlement.sql",
                          "0003_paper_events.sql", "0004_paper_authority.sql",
-                         "0005_paper_event_replay_bound.sql"):
+                         "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
+                         "0007_paper_bound_admission.sql"):
             migration = ROOT / "database" / "migrations" / filename
             run([psql, "-X", "-w", "-qAt", "-h", sock, "-p", "5432",
                  "-U", "paper_isolation_fixture", "-d", "postgres",
@@ -244,6 +245,10 @@ def postgres_fixture():
             "SELECT paper_ledger.authorize_intent('paper','isolation','auth','intent',repeat('a',64),1,1,clock_timestamp()+interval '1 min',1)",
             "SELECT paper_ledger.consume_authorization('paper','isolation','auth','intent',repeat('a',64),1,1,1)",
             "SET ROLE ai_quant_paper_admitter",
+            "SELECT paper_ledger.consume_bound_authorization('paper','isolation','auth','intent',repeat('a',64),1,1,1,'{}')",
+            "SELECT paper_ledger.acquire_position('paper','isolation','intent','settlement','{}')",
+            "SELECT * FROM paper_ledger.position_balances",
+            "SET ROLE ai_quant_paper_position_recorder",
         )
         for attempt in attempts:
             result = sql(attempt, role, check=False)

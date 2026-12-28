@@ -52,3 +52,8 @@ Actual isolated baseline execution: PostgreSQL 16.16, existing hash-qualified ps
 ## Remaining qualification
 
 A content digest is not authenticated origin. Immutable approval-state histories alone cannot establish real owner authority; replaying arbitrary historical state is not a persistent mutation principal. The test roles do not implement production per-sleeve tenancy or authenticated user identity. A candidate grant and exact reservation do not establish independent portfolio/group risk under competing distinct grants. Synthetic position receipts cannot independently prove that the database actually settled, and the research precommit timestamp is caller-supplied rather than independently registered; rights/lineage, holdout, real venue semantics and actual execution remain unqualified. No production adversarial fixture or release gate is accepted. LIVE_TRADING_ENABLED=false; RELEASE_QUALIFIED=false.
+
+
+## Integrated remediation
+
+Both actual PostgreSQL driver regressions now pass with migration 0007: the digest-bound candidate cannot relax the current stored four-value mandate, and a delayed write crossing the canonical proposal deadline rolls back the reservation. The restricted role cannot call the older unbound consumption function. Position replay explicitly requires synthetic instrument metadata, checks the lattice and includes venue and instrument digest in the derived evidence; per-venue aggregation prevents silent merging of different instruments. Migration 0006 independently binds the immutable acquisition to the original candidate preimage and stored terminal evidence. The complete integrated fixture remains synthetic and does not authenticate market, owner or real account state.

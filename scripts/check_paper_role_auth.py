@@ -11,6 +11,10 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import sys
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import UUID
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,14 +29,6 @@ MEMBERSHIP = {
     ADMITTER: "ai_quant_paper_admitter",
 }
 ROLES = (OWNER, RESEARCH, ADMIN, AUTHORIZER, ADMITTER)
-ACTIVATE = (
-    "SELECT paper_ledger.activate_mandate('paper','auth-fixture',1,"
-    "clock_timestamp()+interval '1 hour',0.6,60,10,1)"
-)
-AUTHORIZE = (
-    "SELECT paper_ledger.authorize_intent('paper','auth-fixture','grant-01','order-01',"
-    "repeat('a',64),1,1,clock_timestamp()+interval '30 minutes',40)"
-)
 CONSUME = (
     "SELECT paper_ledger.consume_authorization('paper','auth-fixture','grant-01','order-01',"
     "repeat('a',64),1,1,40)"
@@ -137,7 +133,8 @@ def check_fixture():
                                    owner_file), "HBA check") == "t", "Unexpected local HBA rule")
         for filename in ("0001_paper_ledger.sql", "0002_paper_settlement.sql",
                          "0003_paper_events.sql", "0004_paper_authority.sql",
-                         "0005_paper_event_replay_bound.sql"):
+                         "0005_paper_event_replay_bound.sql", "0006_paper_position_acquisition.sql",
+                         "0007_paper_bound_admission.sql"):
             sql = (ROOT / "database" / "migrations" / filename).read_text()
             need_success(query(sql, OWNER, owner_file), f"Migration {filename}")
         # Separate test-only logins inherit exactly one group role, no SET/admin option.
@@ -191,14 +188,40 @@ def check_fixture():
 
         need_success(query("INSERT INTO paper_ledger.sleeves(environment,sleeve_id,"
                            "opening_cash_aud,capital_limit_aud) "
-                           "VALUES('paper','auth-fixture',100,80);", OWNER, owner_file), "Seed")
+                           "VALUES('paper','auth-fixture',1000,1000);", OWNER, owner_file), "Seed")
         before = need_success(query("SELECT reserved_cash_aud,reservation_count "
                                     "FROM paper_ledger.balances;", OWNER, owner_file), "Balance")
+        # Generate real project candidate evidence, not a fabricated digest.
+        sys.path.insert(0, str(ROOT / "src"))
+        from ai_quant.contracts import SpotInstrument
+        from ai_quant.domain import Environment, FinancialSnapshot, Mandate, Scope, SpotProposal
+        from ai_quant.paper_workflow import FixtureRequest, _admit
+        D = Decimal
+        now = datetime.now(timezone.utc)
+        scope = Scope("auth-fixture", Environment.PAPER)
+        order = str(UUID(int=500))
+        expiry = now + timedelta(seconds=60)
+        req = FixtureRequest(
+            Mandate.from_strings("0.6", "1000", "10", "1"),
+            FinancialSnapshot(scope, D("1000"), D("1000"), D("0"), D("0"), now, True, False),
+            SpotProposal("proposal", "group", scope, "TEST/AUD", D("2"), D("20"), D("18"),
+                         D("1"), D("0.8"), now, expiry),
+            SpotInstrument("synthetic-auth", "TEST", "AUD", 2, 2, D("0.01"), D("0.01"),
+                           D("0.01"), D("10"), D("1")), "synthetic-auth", now, order, now)
+        admitted = _admit(req)
+        wire = admitted.intent_wire.decode("utf-8").replace("'", "''")
+        digest = admitted.intent_digest
+        actual_activate = ("SELECT paper_ledger.activate_mandate('paper','auth-fixture',1,"
+                           "clock_timestamp()+interval '1 hour',0.6,1000,10,1)")
+        actual_authorize = ("SELECT paper_ledger.authorize_intent('paper','auth-fixture','grant-01',"
+                            f"'{order}','{digest}',1,1,clock_timestamp()+interval '30 minutes',41)")
+        actual_consume = ("SELECT paper_ledger.consume_bound_authorization('paper','auth-fixture','grant-01',"
+                          f"'{order}','{digest}',1,1,41,'{wire}')")
         attempts = (
-            (RESEARCH, ACTIVATE), (RESEARCH, AUTHORIZE), (RESEARCH, CONSUME),
-            (ADMITTER, ACTIVATE), (ADMITTER, AUTHORIZE), (ADMITTER, REVOKE),
-            (ADMIN, AUTHORIZE), (ADMIN, CONSUME), (AUTHORIZER, ACTIVATE),
-            (AUTHORIZER, CONSUME),
+            (RESEARCH, actual_activate), (RESEARCH, actual_authorize), (RESEARCH, actual_consume),
+            (ADMITTER, actual_activate), (ADMITTER, actual_authorize), (ADMITTER, REVOKE),
+            (ADMIN, actual_authorize), (ADMIN, actual_consume), (AUTHORIZER, actual_activate),
+            (AUTHORIZER, actual_consume), (ADMITTER, CONSUME),
             (ADMITTER, "SELECT paper_ledger.reserve('paper','auth-fixture','bypass',repeat('b',64),1)"),
             (ADMITTER, "UPDATE paper_ledger.sleeves SET reserved_cash_aud=0"),
             (RESEARCH, "SELECT * FROM paper_ledger.authorization_receipts"),
@@ -224,21 +247,21 @@ def check_fixture():
             OWNER, owner_file), "Empty authority check") == "0|0|0|0",
             "Denied attempts changed authority records")
         print(f"Privilege and escalation denials verified: {len(attempts)}")
-        require(need_success(query(ACTIVATE + ";", ADMIN, files[ADMIN]), "Activation") == "1",
+        require(need_success(query(actual_activate + ";", ADMIN, files[ADMIN]), "Activation") == "1",
                 "Mandate epoch mismatch")
-        require(need_success(query(AUTHORIZE + ";", AUTHORIZER, files[AUTHORIZER]),
+        require(need_success(query(actual_authorize + ";", AUTHORIZER, files[AUTHORIZER]),
                              "Authorization") == "t", "Grant missing")
-        require(need_success(query(CONSUME + ";", ADMITTER, files[ADMITTER]),
+        require(need_success(query(actual_consume + ";", ADMITTER, files[ADMITTER]),
                              "Consumption") == "t", "Reservation missing")
-        require(need_success(query(CONSUME + ";", ADMITTER, files[ADMITTER]),
+        require(need_success(query(actual_consume + ";", ADMITTER, files[ADMITTER]),
                              "Exact retry") == "f", "Duplicate consumed")
         require(need_success(query("SELECT authorization_id,reservation_id,commitment_aud "
                                    "FROM paper_ledger.authorization_receipts;", ADMITTER,
-                                   files[ADMITTER]), "Receipt") == "grant-01|order-01|40",
+                                   files[ADMITTER]), "Receipt") == f"grant-01|{order}|41",
                 "Receipt mismatch")
         require(need_success(query("SELECT reserved_cash_aud,reservation_count "
                                    "FROM paper_ledger.balances;", OWNER, owner_file),
-                             "Final balance") == "40|1", "Financial state mismatch")
+                             "Final balance") == "41|1", "Financial state mismatch")
         require(need_success(query(REVOKE + ";", ADMIN, files[ADMIN]), "Revocation") == "t",
                 "Revocation missing")
         print("Authenticated mandate, grant, consumption, receipt, idempotency and revocation verified")

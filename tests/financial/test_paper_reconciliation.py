@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 import unittest
 from uuid import UUID
 
+from ai_quant.contracts import SpotInstrument
 from ai_quant.domain import Environment, Scope, SpotProposal
 from ai_quant.event_wire import serialize_event_wire
 from ai_quant.paper_event_replay import encode_event, replay_order
@@ -38,8 +39,10 @@ def fixture():
     evidence = tuple(encode_event(event, observed_at=event.occurred_at)
                      for event in (fill, final))
     receipt = replay_order(intent, evidence).settlement
+    instrument = SpotInstrument(VENUE, "TEST", "AUD", 2, 3, D("0.01"), D("0.001"),
+                                D("0.001"), D("10"), D("0.01"))
     source = PositionInput(intent, receipt, tuple(serialize_event_wire(*pair)
-                                                  for pair in evidence))
+                                                  for pair in evidence), instrument)
     position_digest = derive_positions(SCOPE, (source,)).evidence_digest
     position = ObservedPosition("TEST/AUD", D("1.125"), D("22.33125"),
                                 D("0.17"), D("22.50125"))
@@ -101,6 +104,13 @@ class PaperReconciliationTests(unittest.TestCase):
         codes = {item.code for item in report.discrepancies}
         self.assertTrue({"missing_position", "extra_position", "missing_settlement",
                          "extra_settlement"} <= codes)
+
+    def test_acquisition_venue_cannot_be_relabelled_by_observed_snapshot(self):
+        changed = replace(self.source, instrument=replace(self.source.instrument, venue="synthetic-other"))
+        digest = derive_positions(SCOPE, (changed,)).evidence_digest
+        report = self.reconcile(replace(self.observed, position_evidence_digest=digest), inputs=(changed,))
+        self.assertEqual(report.status, ReconciliationStatus.UNKNOWN)
+        self.assertIn("acquisition_venue_mismatch", {item.code for item in report.discrepancies})
 
     def test_stale_future_incomplete_unknown_scope_venue_digest_denied(self):
         cases = (

@@ -32,13 +32,13 @@ cd ai-quant
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The offline test suite is local and uses synthetic inputs. The isolated PostgreSQL integration tests run separately via `bash scripts/test_paper_authority.sh` with the approved PostgreSQL 16 fixture. For host isolation and role checks, run `python3 scripts/check_paper_isolation.py --require-kernel --postgres` with an existing Linux libseccomp runtime. The optional hash-locked driver, restricted paper grant and end-to-end synthetic transaction are verified with `bash scripts/test_paper_driver.sh`; neither script starts a network listener or uses an exchange account. Do not add API keys or real market-order tests to this repository.
+The offline test suite is local and uses synthetic inputs. The isolated PostgreSQL integration tests run separately via `bash scripts/test_paper_positions.sh` with the approved PostgreSQL 16 fixture. For host isolation and role checks, run `python3 scripts/check_paper_isolation.py --require-kernel --postgres` with an existing Linux libseccomp runtime. The SCRAM-authenticated role fixture uses `python3 scripts/check_paper_role_auth.py --postgres`. The optional hash-locked driver, restricted paper grant and end-to-end synthetic transaction are verified with `bash scripts/test_paper_driver.sh`; neither script starts a network listener or uses an exchange account. Do not add API keys or real market-order tests to this repository.
 
 ## Repository layout
 
 - `src/ai_quant/` — exact domain, paper risk, replay, accounting and research modules.
 - `tests/` — unit, financial-invariant, security and PostgreSQL integration tests.
-- `database/migrations/` — paper-only reservations, settlement, event inbox and authorization fixtures.
+- `database/migrations/` — paper-only reservations, settlement, event inbox, authorization and acquisition fixtures.
 - `scripts/` — isolated database qualification harness.
 - `docs/` — architecture decisions, the roadmap and verified implementation status.
 - `.github/` — CI and contribution workflows.
