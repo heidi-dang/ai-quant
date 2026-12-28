@@ -147,3 +147,15 @@ class ResearchRateBudgetTests(unittest.TestCase):
                 accepted.append((now, scope, weight))
             elif got.retry_at_ms is not None:
                 self.assertGreater(got.retry_at_ms, now)
+
+    def test_invalid_policy_and_oversized_weight_are_rejected(self):
+        limit = BudgetLimit(5, 1)
+        with self.assertRaises(ValueError):
+            BudgetPolicy((A,), 1000, 1000, limit, None, limit)
+        with self.assertRaises(ValueError):
+            ResearchRateBudget(None)
+        budget = ResearchRateBudget(policy())
+        result = budget.reserve(A, P, 7, 0)
+        self.assertEqual(result.reason, BudgetReason.WEIGHT_EXCEEDS_LIMIT)
+        self.assertIsNone(result.retry_at_ms)
+        self.assertTrue(budget.reserve(A, P, 6, 0).allowed)
