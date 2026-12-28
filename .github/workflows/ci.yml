@@ -39,3 +39,41 @@ jobs:
           test -s docs/MASTER_ROADMAP.md
           test -s docs/IMPLEMENTATION_STATUS.md
           git diff --check
+
+  paper-postgres:
+    name: Paper PostgreSQL integration
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Acquire checksum-verified PostgreSQL test binaries
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          fixture="$(mktemp -d)"
+          cd "$fixture"
+          for package in postgresql-16 postgresql-client-16; do
+            version="$(apt-cache policy "$package" | awk '/Candidate:/ {print $2; exit}')"
+            test -n "$version"
+            test "$version" != "(none)"
+            apt-get download "$package=$version"
+            deb="$(find . -maxdepth 1 -name "${package}_*.deb" -print -quit)"
+            digest="$(apt-cache show "$package=$version" | sed -n 's/^SHA256: //p' | head -1)"
+            test "${#digest}" -eq 64
+            printf '%s  %s\n' "$digest" "$deb" | sha256sum -c
+            dpkg-deb -x "$deb" "$fixture/extracted"
+          done
+          bin="$fixture/extracted/usr/lib/postgresql/16/bin"
+          share="$fixture/extracted/usr/share/postgresql/16"
+          "$bin/postgres" --version
+          "$bin/initdb" --version
+          "$bin/psql" --version
+          echo "PG_BINDIR=$bin" >> "$GITHUB_ENV"
+          echo "PG_SHAREDIR=$share" >> "$GITHUB_ENV"
+          echo "PG_TEST_PSQL=$bin/psql" >> "$GITHUB_ENV"
+      - name: Verify isolated paper reservation and recovery
+        run: bash scripts/test_paper_postgres.sh

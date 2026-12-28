@@ -41,3 +41,7 @@ These regressions are intentionally red against the baseline and retained unchan
 ## Remaining limits
 
 The tests cover reference-model arithmetic and single-process admission only. They do not establish authoritative snapshot provenance, monotonic wall-clock health across restart, durable intent/idempotency, identifier lineage for rejected candidates, serializable PostgreSQL transactions, fencing, network uncertainty, venue precision, fee/funding journals, open position history, correlated portfolio stress, model qualification, or live/demo isolation. No test uses a real venue or makes an order. F11's 10,000 randomized reserve/revoke interleavings and production transaction-isolation requirement remain unmet; the paper scope matrix is not a test of credentials, transport or endpoints. No production adversarial fixture or release gate is marked qualified. LIVE_TRADING_ENABLED=false; RELEASE_QUALIFIED=false.
+
+## Integrated regression result
+
+After the four causal fixes, the combined candidate passed all 15 adversarial methods, including all four previously failing tests. The reference now counts transitive instrument/group exposure, refuses new reservations after clock regression, and fixes the decimal context independently of ambient defaults. Historical accepted receipts remain immutable and are not new authorization. The 1,000 seeded arithmetic comparisons, 320 concurrent attempts, and 100 scope combinations passed.
