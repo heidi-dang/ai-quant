@@ -11,6 +11,7 @@ from ai_quant.research_competition import (
     CandidateRole, CompetitionBaseline, CompetitionCosts, CompetitionError, CompetitionLedger,
     CompetitionPlan, CompetitionProtocol, CompetitionTrial, TrialOutcomeReason, TrialSlot,
     append_competition_trial, complete_competition, roster_sha256, verify_competition_receipt,
+    slot_score_source_sha256,
 )
 from ai_quant.research_trial_control import (
     CandidateSpec, EvidencePartition, HypothesisStatus, SampleScore, ScoreEvidence,
@@ -60,7 +61,7 @@ def material(count=3, alpha="1"):
                            D("0.01"), 1, registered)
     plan = CompetitionPlan(1, "competition-1", protocol, trial_plan, slots)
     baseline = CompetitionBaseline(1, protocol, development, timestamp, "f" * 64)
-    return CompetitionLedger(1, plan, baseline), timestamp
+    return CompetitionLedger(1, plan, baseline), timestamp + timedelta(microseconds=1)
 
 
 def entry(ledger, stamp, index, status=TrialStatus.COMPLETE, values=("2.00000001", "2.00000002"),
@@ -68,22 +69,23 @@ def entry(ledger, stamp, index, status=TrialStatus.COMPLETE, values=("2.00000001
     slot = ledger.plan.roster[index]
     protocol = ledger.plan.protocol
     scores = None
+    result_evidence = f"{10000 + index:064x}"
     reason = None
     if status is TrialStatus.COMPLETE:
         scores = ScoreEvidence(protocol.dataset_sha256, protocol.sha256, EvidencePartition.DEVELOPMENT,
                                tuple(SampleScore(identity, D(value)) for identity, value in zip(
                                    ledger.plan.trial_plan.split.validation_ids, values, strict=True)),
-                               stamp, "1" * 64)
+                               stamp, slot_score_source_sha256(slot, protocol, result_evidence))
     elif status is TrialStatus.FAILED:
         reason = TrialOutcomeReason.FIXTURE_FAILED
     else:
         reason = TrialOutcomeReason.NO_SIGNAL
     result = TrialResult(slot.candidate_id, slot.strategy_sha256,
                          trial_plan_digest or ledger.plan.trial_plan.sha256,
-                         status, EvidencePartition.DEVELOPMENT, scores, stamp, "2" * 64)
+                         status, EvidencePartition.DEVELOPMENT, scores, stamp, result_evidence)
     fields = dict(schema_version=1, sequence=sequence or len(ledger.entries) + 1, slot=slot,
                   protocol=protocol, result=result, outcome_reason=reason, recorded_at=stamp,
-                  evidence_sha256="3" * 64)
+                  evidence_sha256=f"{20000 + index:064x}")
     fields.update(overrides)
     return CompetitionTrial(**fields)
 
@@ -157,7 +159,8 @@ class CompetitionTests(unittest.TestCase):
             replace(protocol, execution_model_sha256="1" * 64),
         ):
             scores = replace(first.result.scores, dataset_sha256=changed.dataset_sha256,
-                             protocol_sha256=changed.sha256)
+                             protocol_sha256=changed.sha256, source_sha256=slot_score_source_sha256(
+                                 first.slot, changed, first.result.evidence_sha256))
             forged = replace(first, protocol=changed, result=replace(first.result, scores=scores))
             with self.subTest(changed=changed), self.assertRaises(CompetitionError):
                 append(ledger, forged)
@@ -339,7 +342,7 @@ class CompetitionTests(unittest.TestCase):
         with self.assertRaises(CompetitionError):
             replace(first, recorded_at=stamp - timedelta(microseconds=1))
         with self.assertRaises(CompetitionError):
-            replace(ledger.baseline, recorded_at=stamp - timedelta(microseconds=1))
+            replace(ledger.baseline, recorded_at=ledger.baseline.scores.observed_at - timedelta(microseconds=1))
         for obj, changes in ((ledger.baseline, {"scores": object()}), (first, {"slot": object()}),
                              (ledger, {"plan": object()}), (ledger, {"entries": []})):
             with self.assertRaises((TypeError, CompetitionError)):
@@ -366,7 +369,9 @@ class CompetitionTests(unittest.TestCase):
             with self.assertRaises((TypeError, CompetitionError)):
                 replace(retained, **changes)
         changed_protocol = replace(first.protocol, capital_aud=D("99"))
-        changed_score = replace(first.result.scores, protocol_sha256=changed_protocol.sha256)
+        changed_score = replace(first.result.scores, protocol_sha256=changed_protocol.sha256,
+                                source_sha256=slot_score_source_sha256(first.slot, changed_protocol,
+                                                                      first.result.evidence_sha256))
         changed = replace(first, protocol=changed_protocol, result=replace(first.result, scores=changed_score))
         reconstructed = replace(retained, protocol_sha256=changed.protocol.sha256,
                                 result=changed.result, entry_sha256=changed.sha256)
@@ -403,3 +408,76 @@ class CompetitionTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             verify_competition_receipt(object(), expected_receipt_sha256="f" * 64,
                                        expected_ledger_sha256=ledger.sha256)
+
+    def test_rehashed_positive_hypothesis_over_negative_scores_denied(self):
+        from ai_quant.contracts import canonical_hash
+        ledger, stamp = material(count=1)
+        ledger = append(ledger, entry(ledger, stamp, 0, values=("-1", "-2")))
+        report = finish(ledger, stamp)
+        self.assertEqual(report.selection.status, HypothesisStatus.ABSTAIN)
+        assessment = replace(report.selection.assessments[0], mean_net_aud=Fraction(999),
+                             mean_advantage_aud=Fraction(999), wins=2, nonzero_pairs=2,
+                             raw_p=Fraction(1,4), adjusted_p=Fraction(1,4), eligible=True)
+        winner = assessment.candidate_id
+        digest = canonical_hash({
+            "kind": "synthetic-development-selection-v1",
+            "plan_sha256": ledger.plan.trial_plan.sha256,
+            "baseline_sha256": ledger.baseline.scores.sha256,
+            "trial_hashes": [ledger.entries[0].result.sha256],
+            "assessments": [[winner, "complete", ["999", "1"], ["999", "1"],
+                             2, 2, ["1", "4"], ["1", "4"], True]],
+            "winner_id": winner, "checked_at": stamp,
+            "status": HypothesisStatus.RESEARCH_HYPOTHESIS.value,
+        })
+        with self.assertRaises(CompetitionError):
+            replace(report, selection=replace(report.selection, assessments=(assessment,),
+                    winner_id=winner, status=HypothesisStatus.RESEARCH_HYPOTHESIS,
+                    evidence_sha256=digest))
+
+    def test_aliased_score_source_and_strategy_seed_denied(self):
+        ledger, stamp = material(count=2)
+        first = entry(ledger, stamp, 0)
+        ledger = append(ledger, first)
+        second = entry(ledger, stamp, 1)
+        with self.assertRaises(CompetitionError):
+            append(ledger, replace(second, result=replace(second.result, scores=first.result.scores)))
+        # Numeric values may be identical when independently bound to each slot.
+        self.assertEqual(first.result.scores.scores, second.result.scores.scores)
+        self.assertEqual(finish(append(ledger, second), stamp).trial_count, 2)
+        reused = replace(second.result, evidence_sha256=first.result.evidence_sha256,
+                         scores=replace(second.result.scores, source_sha256=slot_score_source_sha256(
+                             second.slot, second.protocol, first.result.evidence_sha256)))
+        with self.assertRaisesRegex(CompetitionError, "identity already retained"):
+            append(ledger, replace(second, result=reused))
+        a, b = ledger.plan.roster
+        with self.assertRaises(CompetitionError):
+            roster_sha256((a, replace(b, strategy_sha256=a.strategy_sha256, seed=a.seed)))
+
+    def test_baseline_recording_precedes_trial_observation_not_only_recording(self):
+        ledger, stamp = material(count=1)
+        first = entry(ledger, stamp - timedelta(microseconds=1), 0, recorded_at=stamp)
+        with self.assertRaises(CompetitionError):
+            append(ledger, first)
+
+    def test_replay_plan_and_independent_evidence_identity(self):
+        ledger, stamp = material(count=2)
+        first = entry(ledger, stamp, 0)
+        ledger = append(ledger, first)
+        second = entry(ledger, stamp, 1)
+        for identity in (first.evidence_sha256, ledger.baseline.evidence_sha256,
+                         ledger.baseline.scores.source_sha256):
+            with self.assertRaisesRegex(CompetitionError, "identity already retained"):
+                append(ledger, replace(second, evidence_sha256=identity))
+        early = replace(second.result.scores, observed_at=ledger.baseline.recorded_at)
+        with self.assertRaisesRegex(CompetitionError, "observation must follow baseline"):
+            append(ledger, replace(second, result=replace(second.result, scores=early)))
+        report = finish(append(ledger, second), stamp)
+        self.assertEqual(report.trial_plan, ledger.plan.trial_plan)
+        with self.assertRaises(TypeError):
+            replace(report, trial_plan=object())
+        with self.assertRaises(CompetitionError):
+            replace(report, trial_plan=replace(report.trial_plan, alpha=D("0.01")))
+        with self.assertRaises(TypeError):
+            slot_score_source_sha256(object(), second.protocol, second.result.evidence_sha256)
+        with self.assertRaises(ValueError):
+            slot_score_source_sha256(second.slot, second.protocol, "invalid")

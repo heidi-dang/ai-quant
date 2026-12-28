@@ -141,7 +141,8 @@ def roster_sha256(roster: tuple[TrialSlot, ...]) -> str:
             or any(type(slot) is not TrialSlot for slot in roster)):
         raise CompetitionError("Explicit bounded immutable trial roster required")
     if (tuple(slot.ordinal for slot in roster) != tuple(range(1, len(roster) + 1))
-            or len({slot.candidate_id for slot in roster}) != len(roster)):
+            or len({slot.candidate_id for slot in roster}) != len(roster)
+            or len({(slot.strategy_sha256, slot.seed) for slot in roster}) != len(roster)):
         raise CompetitionError("Trial slots must be complete, consecutive and unique")
     if (sum(slot.role is CandidateRole.INCUMBENT for slot in roster) > 1
             or not any(slot.role is CandidateRole.CHALLENGER for slot in roster)):
@@ -287,6 +288,22 @@ class CompetitionBaseline:
         })
 
 
+def slot_score_source_sha256(slot: TrialSlot, protocol: CompetitionProtocol,
+                             result_evidence_sha256: str) -> str:
+    """Bind caller-pinned fixture outcome identity to the exact protocol and slot.
+
+    This is a content binding, not authentication of the underlying observation.
+    Independent evidence identities must be retained; rehashing a claim does not
+    prove the source existed.
+    """
+    if type(slot) is not TrialSlot or type(protocol) is not CompetitionProtocol:
+        raise TypeError("Exact slot and protocol required for score binding")
+    _digest(result_evidence_sha256)
+    return canonical_hash({"kind": "synthetic-competition-slot-score-v1",
+                           "slot": slot.to_dict(), "protocol_sha256": protocol.sha256,
+                           "result_evidence_sha256": result_evidence_sha256})
+
+
 @dataclass(frozen=True, slots=True)
 class CompetitionTrial:
     """An append-sequenced result with its exact matched protocol and disposition."""
@@ -313,6 +330,9 @@ class CompetitionTrial:
             raise CompetitionError("Trial result differs from its declared slot or partition")
         if self.result.scores is not None:
             _score_protocol(self.protocol, self.result.scores)
+            if self.result.scores.source_sha256 != slot_score_source_sha256(
+                    self.slot, self.protocol, self.result.evidence_sha256):
+                raise CompetitionError("Score source differs from exact trial slot binding")
         _check_disposition(self.result.status, self.outcome_reason)
         recorded = utc_time(self.recorded_at)
         if recorded < self.result.observed_at:
@@ -382,6 +402,7 @@ class CompetitionLedger:
         slots = {slot.ordinal: slot for slot in self.plan.roster}
         seen: set[int] = set()
         previous = self.baseline.recorded_at
+        evidence_ids = {self.baseline.evidence_sha256, self.baseline.scores.source_sha256}
         trial_plan_digest = self.plan.trial_plan.sha256
         protocol_digest = protocol.sha256
         for sequence, entry in enumerate(self.entries, 1):
@@ -391,6 +412,16 @@ class CompetitionLedger:
             if (entry.protocol.sha256 != protocol_digest
                     or entry.result.plan_sha256 != trial_plan_digest):
                 raise CompetitionError("Trial comparison protocol or precommitment differs from plan")
+            scores = entry.result.scores
+            if (entry.result.observed_at <= self.baseline.recorded_at
+                    or scores is not None and scores.observed_at <= self.baseline.recorded_at):
+                raise CompetitionError("Trial observation must follow baseline recording")
+            identities = {entry.evidence_sha256, entry.result.evidence_sha256}
+            if scores is not None:
+                identities.add(scores.source_sha256)
+            if evidence_ids.intersection(identities):
+                raise CompetitionError("Trial evidence identity already retained")
+            evidence_ids.update(identities)
             if entry.recorded_at < previous:
                 raise CompetitionError("Trial ledger recording chronology regressed")
             seen.add(entry.slot.ordinal)
@@ -592,6 +623,7 @@ class CompetitionReceipt:
     ledger_sha256: str
     baseline_sha256: str
     baseline: CompetitionBaseline
+    trial_plan: TrialPlan
     checked_at: datetime
     retained_trials: tuple[RetainedTrial, ...]
     selection: DevelopmentSelection
@@ -610,8 +642,11 @@ class CompetitionReceipt:
             raise CompetitionError("Complete immutable retained trial receipt required")
         if type(self.baseline) is not CompetitionBaseline:
             raise TypeError("Exact matched development baseline receipt required")
+        if type(self.trial_plan) is not TrialPlan:
+            raise TypeError("Exact typed trial plan required for receipt replay")
         protocol = self.baseline.protocol
-        if (self.baseline.sha256 != self.baseline_sha256 or protocol.sha256 != self.protocol_sha256
+        if (self.trial_plan.sha256 != self.trial_plan_sha256
+                or self.baseline.sha256 != self.baseline_sha256 or protocol.sha256 != self.protocol_sha256
                 or protocol.scope != self.scope or protocol.roster_sha256 != self.roster_sha256
                 or self.baseline.recorded_at > checked
                 or self.plan_sha256 != _plan_digest(self.competition_id, self.protocol_sha256,
@@ -640,6 +675,21 @@ class CompetitionReceipt:
             raise CompetitionError("Retained exact trial evidence differs from complete ledger digest")
         _verify_selection_content(self.selection, checked, self.trial_plan_sha256,
                                   self.baseline.scores.sha256, self.retained_trials)
+        # Reconstruct the same typed ledger, including chronology, evidence
+        # identities and slot bindings, rather than trust self-rehashed metrics.
+        plan = CompetitionPlan(1, self.competition_id, protocol, self.trial_plan, slots)
+        ledger = CompetitionLedger(1, plan, self.baseline, tuple(
+            CompetitionTrial(1, row.sequence, row.slot, protocol, row.result,
+                             row.outcome_reason, row.recorded_at, row.evidence_sha256)
+            for row in self.retained_trials))
+        _pin(ledger.sha256, self.ledger_sha256, "reconstructed complete ledger")
+        try:
+            replay = complete_development(ledger._registry,
+                expected_plan_sha256=self.trial_plan_sha256, now=checked)
+        except TrialControlError as error:
+            raise CompetitionError("Retained exact trial selection replay rejected") from error
+        if replay.selection != self.selection:
+            raise CompetitionError("Selection differs from recomputed exact trial outcomes")
 
     @property
     def trial_count(self) -> int:
@@ -713,7 +763,7 @@ def complete_competition(
     return CompetitionReceipt(
         1, protocol.scope, plan.competition_id, plan.sha256, plan.trial_plan.sha256,
         protocol.sha256, protocol.roster_sha256, ledger.sha256, ledger.baseline.sha256,
-        ledger.baseline, checked, tuple(_retain(entry) for entry in ledger.entries), registry.selection,
+        ledger.baseline, plan.trial_plan, checked, tuple(_retain(entry) for entry in ledger.entries), registry.selection,
     )
 
 
