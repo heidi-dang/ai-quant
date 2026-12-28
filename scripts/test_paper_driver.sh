@@ -60,6 +60,10 @@ started=1
 "${clean[@]}" "PSYCOPG_IMPL=python" "AI_QUANT_DRIVER_TEST_ROOT=$root" "PYTHONPATH=$repo/src" \
     "$venv" -m unittest tests.integration.test_paper_workflow tests.integration.test_paper_authorized tests.test_sprint05_adversarial.Sprint05AuthorizedDriverTests tests.test_sprint06_adversarial.Sprint06BoundSQLTests -v 2>&1 | tee "$root/workflow.log"
 
+# The reconciled-admission fixture requires a separate private cluster because
+# both authority fixtures deliberately use the same fixed database name.
+PYTHON_TEST_BIN="$venv" bash "$repo/scripts/test_paper_reconciled_driver.sh"
+
 # A full seeded concurrency qualification reuses the hash-verified driver.
 # Only the explicit CI qualification step requests the 10,000-case run.
 if [[ ${AI_QUANT_REQUIRE_G11:-0} == 1 ]]; then

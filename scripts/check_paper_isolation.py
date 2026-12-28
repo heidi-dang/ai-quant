@@ -23,17 +23,20 @@ RESEARCH = (
     "market_data", "market_admission", "kraken_public", "paper_bars", "research_baseline",
     "research_validation", "research_metrics", "source_lineage", "binance_archive",
     "tool_policy", "paper_orderbook", "research_jobs",
+    "research_indicators", "research_regimes", "research_model_registry", "research_rate_budget",
+    "strategy_contract",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
     "paper_durable", "paper_authorized", "paper_mandate", "paper_positions",
     "paper_risk_snapshot", "paper_reconciliation", "paper_exposure", "paper_disposal",
     "paper_valuation", "paper_recovery", "recovery_wire", "paper_recovery_store",
-    "paper_event_replay", "event_wire", "professional_rules",
+    "paper_event_replay", "event_wire", "professional_rules", "paper_reconciled_admission",
+    "research_job_store",
 )
 STANDARD = {
     "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
-    "io", "os", "pathlib", "re", "stat", "typing", "uuid", "zipfile", "zlib",
+    "io", "os", "pathlib", "re", "stat", "threading", "typing", "uuid", "zipfile", "zlib",
 }
 
 
