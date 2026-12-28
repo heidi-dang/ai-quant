@@ -8,7 +8,9 @@ from ai_quant.contracts import canonical_hash
 from ai_quant.source_policy import (
     DataPurpose, MarketProduct, RightsRecord, RightsRequest, SourceOrigin, SourceScope, VerificationStatus,
 )
-from ai_quant.research_okx_fixture import FixtureRegion, FixtureContext, normalize_fixture
+from ai_quant.research_okx_fixture import (
+    FixtureRegion, FixtureContext, NormalizedFixture, fixture_receipt_digest, normalize_fixture,
+)
 
 D=Decimal
 T=datetime(2026,1,1,tzinfo=timezone.utc)
@@ -49,10 +51,11 @@ def payload(ctx):
               dict(seqId="11",instId=ctx.instrument_id,fundingTime=millis(T),
                    nextFundingTime=millis(T+timedelta(hours=4)),fundingRate="0.00000002")]
     return dict(code="0",msg="",origin="synthetic",region=ctx.region.value,
+                source_id=ctx.source_scope.source_id,
                 entity=ctx.source_scope.venue_entity,instrument=instrument,data=rows)
 
 
-def normalize(ctx,body=None,**kwargs):
+def normalize(ctx,body=None,expected_receipt_digest=None,**kwargs):
     body=payload(ctx) if body is None else body
     request,record=rights(ctx)
     args=dict(context=ctx,rights_request=request,current_rights=record,
@@ -60,7 +63,10 @@ def normalize(ctx,body=None,**kwargs):
         observed_at=T,as_of=T,checked_at=T,first_sequence=10,last_sequence=11,
         max_source_age=timedelta(seconds=5),max_observation_delay=timedelta(hours=5)
         if ctx.source_scope.product is MarketProduct.PERPETUAL else timedelta(seconds=5))
-    return normalize_fixture(body,**(args|kwargs))
+    args |= kwargs
+    expected=(fixture_receipt_digest(body,**args) if expected_receipt_digest is None
+              else expected_receipt_digest)
+    return normalize_fixture(body,expected_receipt_digest=expected,**args)
 
 
 class OkxFixtureTests(unittest.TestCase):
@@ -106,6 +112,27 @@ class OkxFixtureTests(unittest.TestCase):
         altered["region"]="south"
         with self.assertRaises(ValueError):
             normalize(ctx,altered)
+        altered=payload(ctx)
+        altered["source_id"]="fixture-okx-north-other-feed"
+        with self.assertRaises(ValueError):
+            normalize(ctx,altered)
+
+    def test_exact_source_identity_scopes_payload_and_dataset(self):
+        first=context()
+        second=FixtureContext(first.region,replace(first.source_scope,source_id="fixture-okx-north-other"),
+                              first.instrument_id)
+        body=payload(first)
+        first_result=normalize(first,body)
+        with self.assertRaises(ValueError):
+            normalize(second,body)
+        second_body=payload(second)
+        second_result=normalize(second,second_body)
+        self.assertNotEqual(first_result.payload_digest,second_result.payload_digest)
+        self.assertNotEqual(first_result.trades[0].stream.dataset_id,
+                            second_result.trades[0].stream.dataset_id)
+        self.assertEqual(first_result.trades[0].stream.dataset_id,first.source_scope.source_id)
+        with self.assertRaises(ValueError):
+            normalize(first,body,expected_receipt_digest="0"*64)
 
     def test_signed_funding_and_inert_explicit_contract_units(self):
         ctx=context(MarketProduct.PERPETUAL)
@@ -199,6 +226,30 @@ class OkxFixtureTests(unittest.TestCase):
                        {"base":"AUD"},{"settlement":"OTHER"},{"lot_size":D("0.01")}):
             with self.assertRaises((TypeError,ValueError)):
                 replace(result.contract,**change)
+
+    def test_normalized_receipt_cannot_be_detached_or_rehashed(self):
+        spot=normalize(context())
+        forged_payload=payload(context())
+        forged_payload["data"][0]["px"]="20.03"
+        with self.assertRaises(ValueError):
+            normalize(context(),forged_payload,expected_payload_digest=spot.payload_digest)
+        changed_trade=replace(spot.trades[0],price=D("20.03"))
+        for changes in ({"trades":(changed_trade,*spot.trades[1:])},
+                        {"spot_replay_digest":"0"*64},
+                        {"first_sequence":9}):
+            with self.subTest(changes=changes),self.assertRaises((TypeError,ValueError)):
+                replace(spot,**changes)
+        with self.assertRaises(TypeError):
+            NormalizedFixture()
+        funding=normalize(context(MarketProduct.PERPETUAL))
+        changed_funding=replace(funding.funding[0],rate=D("0.00000003"))
+        for changes in ({"funding":(changed_funding,*funding.funding[1:])},
+                        {"funding":(replace(funding.funding[0],funding_at=T-timedelta(hours=3)),
+                                    *funding.funding[1:])},
+                        {"funding":(replace(funding.funding[0],sequence=12),
+                                    *funding.funding[1:])}):
+            with self.subTest(changes=changes),self.assertRaises((TypeError,ValueError)):
+                replace(funding,**changes)
 
     def test_typed_bounds_and_instrument_identity(self):
         ctx=context()

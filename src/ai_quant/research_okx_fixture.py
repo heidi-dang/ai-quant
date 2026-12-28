@@ -7,6 +7,8 @@ fixture labels. Spot trade rows are validated with the existing offline
 replay contract; perpetual contract and signed funding rows are inert
 metadata, not order sizing, margin, funding payment or valuation inputs.
 No request, exchange account or financial action is present.
+The source and receipt digests bind fixture content and scope; they do not
+authenticate a publisher or establish provider provenance.
 """
 
 from dataclasses import dataclass, field
@@ -34,7 +36,7 @@ _MAX_SEQUENCE = 2**63-1
 _MAX_MILLIS = 253402300799999
 _MAX_ROWS = 1000
 _MAX_AGE = timedelta(days=1)
-_ENVELOPE = {"code", "msg", "origin", "region", "entity", "instrument", "data"}
+_ENVELOPE = {"code", "msg", "origin", "region", "source_id", "entity", "instrument", "data"}
 _INSTRUMENT = {"instType", "instId", "baseCcy", "quoteCcy", "settleCcy", "ctType", "ctVal",
                "ctMult", "ctValCcy", "tickSz", "lotSz", "pxPrecision", "qtyPrecision",
                "minSz", "maxSz", "minNotional"}
@@ -245,7 +247,7 @@ class FundingMetadata:
                 "next_funding_at": self.next_funding_at, "rate": format(self.rate,"f")}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class NormalizedFixture:
     context: FixtureContext
     spot_instrument: SpotInstrument | None
@@ -262,38 +264,46 @@ class NormalizedFixture:
     max_source_age: timedelta
     max_observation_delay: timedelta
     spot_replay_digest: str | None
+    _receipt_digest: str
     fixture_only: bool = field(default=True, init=False)
     execution_supported: bool = field(default=False, init=False)
     regional_qualification: bool = field(default=False, init=False)
 
+    def __init__(self) -> None:
+        raise TypeError("Normalized fixtures must be constructed by the pinned verifier")
+
     @property
     def digest(self) -> str:
-        return canonical_hash({"schema_version":1,"kind":"fictional-okx-shaped-fixture-receipt",
-            "context":self.context.to_dict(), "payload_digest":self.payload_digest, "rights_digest":self.rights_digest,
-            "observed_at":self.observed_at,"as_of":self.as_of,"checked_at":self.checked_at,
-            "first_sequence":self.first_sequence,"last_sequence":self.last_sequence,
-            "max_source_age_us":_micros(self.max_source_age),"max_observation_delay_us":_micros(self.max_observation_delay),
-            "spot_instrument":self.spot_instrument.to_dict() if self.spot_instrument is not None else None,
-            "contract":self.contract.to_dict() if self.contract is not None else None,
-            "spot_replay_digest":self.spot_replay_digest,
-            "trades":[[[t.stream.dataset_id,t.stream.venue,t.stream.instrument],
-                       t.sequence,t.source_at,t.observed_at,format(t.price,"f"),format(t.quantity,"f")]
-                      for t in self.trades],
-            "funding":[row.to_dict() for row in self.funding],
-            "fixture_only":True,"execution_supported":False,"regional_qualification":False})
+        return self._receipt_digest
 
 
-def normalize_fixture(payload: dict, *, context: FixtureContext, rights_request: RightsRequest,
-                      current_rights: RightsRecord | None, expected_rights_digest: str,
-                      expected_payload_digest: str, observed_at: datetime, as_of: datetime,
-                      checked_at: datetime, first_sequence: int, last_sequence: int,
-                      max_source_age: timedelta, max_observation_delay: timedelta) -> NormalizedFixture:
-    """Normalize one complete, independently pinned, bounded synthetic page.
+def _receipt_hash(context: FixtureContext, spot_instrument: SpotInstrument | None,
+                  contract: ContractMetadata | None, trades: tuple[SyntheticTrade, ...],
+                  funding: tuple[FundingMetadata, ...], payload_digest: str, rights_digest: str,
+                  observed: datetime, cutoff: datetime, checked: datetime, first: int, last: int,
+                  max_source_age: timedelta, max_observation_delay: timedelta,
+                  replay_digest: str | None) -> str:
+    return canonical_hash({"schema_version":1,"kind":"fictional-okx-shaped-fixture-receipt",
+        "context":context.to_dict(), "payload_digest":payload_digest, "rights_digest":rights_digest,
+        "observed_at":observed,"as_of":cutoff,"checked_at":checked,
+        "first_sequence":first,"last_sequence":last,
+        "max_source_age_us":_micros(max_source_age),"max_observation_delay_us":_micros(max_observation_delay),
+        "spot_instrument":spot_instrument.to_dict() if spot_instrument is not None else None,
+        "contract":contract.to_dict() if contract is not None else None,
+        "spot_replay_digest":replay_digest,
+        "trades":[[[t.stream.dataset_id,t.stream.venue,t.stream.instrument],
+                   t.sequence,t.source_at,t.observed_at,format(t.price,"f"),format(t.quantity,"f")]
+                  for t in trades],
+        "funding":[row.to_dict() for row in funding],
+        "fixture_only":True,"execution_supported":False,"regional_qualification":False})
 
-    observed_at is fictional local observation time, as_of is the
-    historical cutoff, and checked_at is the separate current rights time.
-    Funding next-time is a declared metadata interval, not a future payment.
-    """
+
+def _prepare_fixture(payload: dict, *, context: FixtureContext, rights_request: RightsRequest,
+                     current_rights: RightsRecord | None, expected_rights_digest: str,
+                     expected_payload_digest: str, observed_at: datetime, as_of: datetime,
+                     checked_at: datetime, first_sequence: int, last_sequence: int,
+                     max_source_age: timedelta, max_observation_delay: timedelta):
+    """Validate all source, rights, normalization and replay evidence."""
     if type(context) is not FixtureContext or type(rights_request) is not RightsRequest:
         raise TypeError("Explicit fixture context and research rights request required")
     _digest(expected_rights_digest)
@@ -314,8 +324,10 @@ def normalize_fixture(payload: dict, *, context: FixtureContext, rights_request:
         raise ValueError("Invalid bounded inclusive sequence range")
     _fields(payload,_ENVELOPE)
     if (payload["code"] != "0" or payload["msg"] != "" or payload["origin"] != "synthetic"
-            or payload["region"] != context.region.value or payload["entity"] != context.source_scope.venue_entity):
-        raise ValueError("Fixture envelope warning, origin or regional mismatch")
+            or payload["region"] != context.region.value
+            or payload["source_id"] != context.source_scope.source_id
+            or payload["entity"] != context.source_scope.venue_entity):
+        raise ValueError("Fixture envelope warning, origin, source or regional mismatch")
     metadata = _instrument(context,payload["instrument"])
     rows = payload["data"]
     if type(rows) is not list or len(rows)!=last-first+1:
@@ -353,6 +365,60 @@ def normalize_fixture(payload: dict, *, context: FixtureContext, rights_request:
     payload_digest = canonical_hash(payload)
     if not hmac.compare_digest(payload_digest,expected_payload_digest):
         raise ValueError("Fictional payload differs from its independent digest pin")
-    return NormalizedFixture(context,metadata if spot else None,None if spot else metadata,tuple(trades),
-        tuple(funding),payload_digest,expected_rights_digest,observed,cutoff,checked,first,last,
-        max_source_age,max_observation_delay,replay_digest)
+    return (metadata,tuple(trades),tuple(funding),payload_digest,expected_rights_digest,
+            observed,cutoff,checked,first,last,max_source_age,max_observation_delay,replay_digest)
+
+
+def fixture_receipt_digest(payload: dict, *, context: FixtureContext, rights_request: RightsRequest,
+                           current_rights: RightsRecord | None, expected_rights_digest: str,
+                           expected_payload_digest: str, observed_at: datetime, as_of: datetime,
+                           checked_at: datetime, first_sequence: int, last_sequence: int,
+                           max_source_age: timedelta, max_observation_delay: timedelta) -> str:
+    """Compute the exact complete-receipt pin after validating all input evidence.
+
+    observed_at is fictional local observation time, as_of is the
+    historical cutoff, and checked_at is the separate current rights time.
+    Funding next-time is a declared metadata interval, not a future payment.
+    The digest binds content and scope, not source authenticity.
+    """
+    prepared = _prepare_fixture(payload,context=context,rights_request=rights_request,
+        current_rights=current_rights,expected_rights_digest=expected_rights_digest,
+        expected_payload_digest=expected_payload_digest,observed_at=observed_at,as_of=as_of,
+        checked_at=checked_at,first_sequence=first_sequence,last_sequence=last_sequence,
+        max_source_age=max_source_age,max_observation_delay=max_observation_delay)
+    metadata,trades,funding,payload_pin,rights_pin,observed,cutoff,checked,first,last,age,delay,replay_digest=prepared
+    return _receipt_hash(context,metadata if type(metadata) is SpotInstrument else None,
+        None if type(metadata) is SpotInstrument else metadata,trades,funding,payload_pin,rights_pin,
+        observed,cutoff,checked,first,last,age,delay,replay_digest)
+
+
+def normalize_fixture(payload: dict, *, context: FixtureContext, rights_request: RightsRequest,
+                      current_rights: RightsRecord | None, expected_rights_digest: str,
+                      expected_payload_digest: str, expected_receipt_digest: str,
+                      observed_at: datetime, as_of: datetime, checked_at: datetime,
+                      first_sequence: int, last_sequence: int, max_source_age: timedelta,
+                      max_observation_delay: timedelta) -> NormalizedFixture:
+    """Normalize one complete, independently pinned, bounded synthetic page."""
+    _digest(expected_receipt_digest)
+    prepared = _prepare_fixture(payload,context=context,rights_request=rights_request,
+        current_rights=current_rights,expected_rights_digest=expected_rights_digest,
+        expected_payload_digest=expected_payload_digest,observed_at=observed_at,as_of=as_of,
+        checked_at=checked_at,first_sequence=first_sequence,last_sequence=last_sequence,
+        max_source_age=max_source_age,max_observation_delay=max_observation_delay)
+    metadata,trades,funding,payload_pin,rights_pin,observed,cutoff,checked,first,last,age,delay,replay_digest=prepared
+    spot_metadata = metadata if type(metadata) is SpotInstrument else None
+    contract = None if type(metadata) is SpotInstrument else metadata
+    receipt = _receipt_hash(context,spot_metadata,contract,trades,funding,payload_pin,rights_pin,
+        observed,cutoff,checked,first,last,age,delay,replay_digest)
+    if not hmac.compare_digest(receipt,expected_receipt_digest):
+        raise ValueError("Normalized fixture differs from its exact expected receipt digest")
+    result = object.__new__(NormalizedFixture)
+    for name,value in (("context",context),("spot_instrument",spot_metadata),("contract",contract),
+            ("trades",trades),("funding",funding),("payload_digest",payload_pin),
+            ("rights_digest",rights_pin),("observed_at",observed),("as_of",cutoff),
+            ("checked_at",checked),("first_sequence",first),("last_sequence",last),
+            ("max_source_age",age),("max_observation_delay",delay),
+            ("spot_replay_digest",replay_digest),("_receipt_digest",receipt),
+            ("fixture_only",True),("execution_supported",False),("regional_qualification",False)):
+        object.__setattr__(result,name,value)
+    return result
