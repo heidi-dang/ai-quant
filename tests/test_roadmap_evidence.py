@@ -116,8 +116,12 @@ def exact_equal(actual, expected):
 
 def validate_receipt(raw, migrations):
     receipt = parse_json(raw)
-    require(type(receipt) is dict and receipt.keys() == RECEIPT_FIELDS,
+    expected_fields = RECEIPT_FIELDS | ({"reconciled_admission_mode"} if len(migrations) >= 12 else set())
+    require(type(receipt) is dict and receipt.keys() == expected_fields,
             "Unexpected receipt schema")
+    if len(migrations) >= 12:
+        require(receipt["reconciled_admission_mode"] is True,
+                "Latest migration must exercise reconciled admission")
     require(receipt["scope"] == SCOPE and receipt["gate"] == "G11"
             and receipt["package"] == "WP35" and receipt["result"] == "pass",
             "Receipt is not a qualified synthetic paper result")
