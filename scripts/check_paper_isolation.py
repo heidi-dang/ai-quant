@@ -30,7 +30,7 @@ RESEARCH = (
     "research_mcp_fixture", "research_drift", "research_counterfactual", "research_optimizer",
     "research_outcomes", "research_dossier", "research_independent_validation",
     "research_regime_adaptation", "research_discovery", "research_market_view", "research_learning_view",
-    "research_acquisition_plan",
+    "research_acquisition_plan", "research_competition",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
