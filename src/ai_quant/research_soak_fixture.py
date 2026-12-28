@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from hashlib import sha256
+import re
 from uuid import UUID
 
 from ai_quant.contracts import SpotInstrument, canonical_hash
@@ -27,6 +28,7 @@ from ai_quant.paper_recovery import (
 )
 
 _HOURS=72
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _SCOPE=Scope("fixture-accelerated-soak",Environment.PAPER)
 
 
@@ -115,6 +117,10 @@ class SoakSnapshot:
     can_resubmit: bool
 
 
+def _digest(value):
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
 def _body(value):
     return {field.name:getattr(value,field.name) for field in fields(value)}
 
@@ -172,7 +178,17 @@ class SoakReceipt:
     digest: str
 
     def verify_digest(self):
+        """Verify content and reproduce the deterministic fixture evidence.
+
+        The receipt hash alone cannot establish that its producer ran, or that
+        a caller-supplied boolean or digest represents a real checkpoint.
+        Re-exercise the bounded local fixture from the retained plan; require
+        the same complete checkpoint records, including rejected inputs,
+        recovery journals and terminal settlement receipts. This establishes
+        reproducibility only, not authenticated provenance or actual uptime.
+        """
         if (type(self.plan) is not SoakPlan or self.plan_sha256!=self.plan.sha256
+                or not _digest(self.digest)
                 or self.simulated_until!=self.plan.started_at+timedelta(hours=_HOURS)
                 or type(self.scenarios) is not tuple or len(self.scenarios)!=_HOURS):
             return False
@@ -189,14 +205,32 @@ class SoakReceipt:
                     zip(row.checkpoints,_expected_steps(self.plan.seed,i,kind)),1):
                 if (checkpoint.at!=row.started_at+timedelta(seconds=offset)
                         or checkpoint.control!=control or checkpoint.expected_rejected is not rejected
+                        or not _digest(checkpoint.input_digest)
+                        or any(type(flag) is not bool for flag in (
+                            checkpoint.actual_rejected, checkpoint.wire_exact,
+                            checkpoint.restore_exact, checkpoint.settlement_exact))
                         or type(checkpoint.expected) is not SoakSnapshot
                         or any(type(getattr(checkpoint.expected,f.name)) is not type(getattr(expected,f.name))
                                or getattr(checkpoint.expected,f.name)!=getattr(expected,f.name)
                                for f in fields(expected))):
                     return False
+                observed = checkpoint.observed
+                if observed is None:
+                    if checkpoint.journal_digest is not None or checkpoint.settlement_digest is not None:
+                        return False
+                elif (type(observed) is not SoakSnapshot
+                      or any(type(getattr(observed,f.name)) is not type(getattr(expected,f.name))
+                             for f in fields(expected))
+                      or not _digest(checkpoint.journal_digest)
+                      or (not _digest(checkpoint.settlement_digest) if observed.settlement
+                          else checkpoint.settlement_digest is not None)):
+                    return False
         try:
-            return self.digest==_receipt_hash(self.plan_sha256,self.simulated_until,self.scenarios)
-        except (TypeError,ValueError):
+            if self.digest != _receipt_hash(self.plan_sha256,self.simulated_until,self.scenarios):
+                return False
+            reproduced = run_soak_fixture(self.plan, expected_plan_sha256=self.plan_sha256)
+            return self.digest == reproduced.digest and self.scenarios == reproduced.scenarios
+        except (TypeError,ValueError,ArithmeticError):
             return False
 
     @property

@@ -145,3 +145,29 @@ class SoakFixtureTests(TestCase):
             result=run()
         self.assertFalse(result.passed)
         self.assertIsNone(result.scenarios[0].checkpoints[0].observed)
+
+    def test_rehashed_missing_or_substituted_evidence_cannot_pass(self):
+        from ai_quant import research_soak_fixture as fixture
+        result = run(42)
+        first = result.scenarios[0]
+        terminal = next(row for row in result.scenarios
+                        if row.checkpoints[-1].observed.settlement)
+        for row, index, changes in (
+            (first, 0, {'input_digest': 'not-a-digest', 'journal_digest': None}),
+            (first, 0, {'input_digest': 'a' * 64}),
+            (first, 0, {'journal_digest': 'b' * 64}),
+            (first, 0, {'settlement_digest': 'c' * 64}),
+            (terminal, -1, {'settlement_digest': None}),
+            (terminal, -1, {'settlement_digest': 'd' * 64}),
+        ):
+            with self.subTest(changes=changes):
+                checkpoints = list(row.checkpoints)
+                checkpoints[index] = replace(checkpoints[index], **changes)
+                rows = list(result.scenarios)
+                rows[row.index] = replace(row, checkpoints=tuple(checkpoints))
+                rows = tuple(rows)
+                forged = replace(result, scenarios=rows, digest=fixture._receipt_hash(
+                    result.plan_sha256, result.simulated_until, rows))
+                self.assertFalse(forged.verify_digest())
+                self.assertFalse(forged.passed)
+        self.assertTrue(result.verify_digest())
