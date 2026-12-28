@@ -6,7 +6,7 @@ hypothetical label sums are not equity, portfolio returns, wins or executable
 orders. Caller-supplied clocks, rights and hashes are fixture assertions.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -191,6 +191,44 @@ class PortfolioInput:
             _digest(pin)
 
 
+def _ledger_basis(portfolio: PortfolioInput) -> str:
+    """Bind immutable ledger/reservation/acquisition identity without fresh marks."""
+    snapshot, exposure, disposal = portfolio.snapshot, portfolio.exposure, portfolio.disposal
+
+    def row_wire(row, omitted=()):
+        result = {}
+        for field in fields(row):
+            if field.name in ("observed_at", *omitted):
+                continue
+            value = getattr(row, field.name)
+            if type(value) is Decimal:
+                value = format(value, "f")
+                if "." in value:
+                    value = value.rstrip("0").rstrip(".")
+            elif type(value) is Scope:
+                value = _scope_wire(value)
+            result[field.name] = value
+        return result
+
+    return canonical_hash({
+        "schema": "synthetic-shadow-ledger-basis-v1",
+        "scope": _scope_wire(snapshot.scope), "revision": snapshot.revision,
+        "balance": row_wire(snapshot.balance),
+        "commitments": [row_wire(row) for row in snapshot.commitments],
+        "positions": [row_wire(row, (
+            "conservative_value_aud", "valuation_observed_at", "valuation_evidence_sha256",
+        )) for row in snapshot.positions],
+        "reconciliation_evidence_sha256": snapshot.reconciliation_evidence_sha256,
+        "held": [row_wire(row, (
+            "upper_mark_price_aud", "mark_observed_at", "mark_evidence_sha256",
+        )) for row in exposure.held],
+        "pending": [row_wire(row) for row in exposure.pending],
+        "correlations": [row_wire(row) for row in exposure.correlations],
+        "disposal_acquisition_digest": disposal.acquisition_evidence_digest,
+        "disposal_digest": disposal.evidence_digest,
+    })
+
+
 @dataclass(frozen=True, slots=True)
 class ActualReference:
     """Separate reconciled paper balance observation; never a return."""
@@ -216,9 +254,14 @@ class ShadowCheckpoint:
     actual_revision: int
     actual_observed_at: datetime
     actual_snapshot_sha256: str
+    actual_ledger_basis_sha256: str
+    actual_exposure_sha256: str
+    actual_disposal_sha256: str
 
     def __post_init__(self) -> None:
-        for pin in (self.plan_sha256, self.outcome_digest, self.actual_snapshot_sha256):
+        for pin in (self.plan_sha256, self.outcome_digest, self.actual_snapshot_sha256,
+                    self.actual_ledger_basis_sha256, self.actual_exposure_sha256,
+                    self.actual_disposal_sha256):
             _digest(pin)
         object.__setattr__(self, "checked_at", utc_time(self.checked_at))
         object.__setattr__(self, "actual_observed_at", utc_time(self.actual_observed_at))
@@ -229,10 +272,13 @@ class ShadowCheckpoint:
     @property
     def sha256(self) -> str:
         return canonical_hash({
-            "schema": "synthetic-shadow-checkpoint-v1", "plan_sha256": self.plan_sha256,
+            "schema": "synthetic-shadow-checkpoint-v2", "plan_sha256": self.plan_sha256,
             "checked_at": self.checked_at, "outcome_digest": self.outcome_digest,
             "actual_revision": self.actual_revision, "actual_observed_at": self.actual_observed_at,
             "actual_snapshot_sha256": self.actual_snapshot_sha256,
+            "actual_ledger_basis_sha256": self.actual_ledger_basis_sha256,
+            "actual_exposure_sha256": self.actual_exposure_sha256,
+            "actual_disposal_sha256": self.actual_disposal_sha256,
         })
 
 
@@ -311,7 +357,9 @@ def review_shadow(
 
     First review occurs after all declared decisions; later reviews cannot
     regress the cutoff, rewrite prior observations or regress the actual
-    paper-reference revision/time. Older immutable terminal observations are
+    paper-reference revision/time or change immutable basis within a revision.
+    Fresh valuation marks may change at a later observation of the same revision.
+    Older immutable terminal observations are
     retained; newly observed evidence must meet the declared freshness limit.
     Nonoverlapping plans share one scenario and model/policy. Label sums are
     observation descriptions, not cash flows, portfolio performance or a
@@ -339,7 +387,7 @@ def review_shadow(
     def finish():
         status = ShadowStatus.ABSTAIN if reasons else ShadowStatus.DESCRIPTIVE
         digest = canonical_hash({
-            "schema": "synthetic-shadow-review-v1", "status": status.value,
+            "schema": "synthetic-shadow-review-v2", "status": status.value,
             "reasons": [reason.value for reason in reasons], "plan_sha256": plan.sha256,
             "expected_plan_sha256": expected_plan_sha256,
             "expected_outcome_digest": expected_outcome_digest,
@@ -409,6 +457,7 @@ def review_shadow(
     if report.digest != expected_outcome_digest:
         reasons.append(ShadowReason.PIN_MISMATCH)
         return finish()
+    ledger_basis = _ledger_basis(portfolio)
     prior_rows = {}
     if previous is not None:
         try:
@@ -424,9 +473,13 @@ def review_shadow(
         if (prior.digest != previous.outcome_digest
                 or portfolio_report.revision < previous.actual_revision
                 or portfolio_report.observed_at < previous.actual_observed_at
-                or (portfolio_report.revision, portfolio_report.observed_at)
-                == (previous.actual_revision, previous.actual_observed_at)
-                and portfolio_report.snapshot_sha256 != previous.actual_snapshot_sha256):
+                or (portfolio_report.revision == previous.actual_revision and
+                    ledger_basis != previous.actual_ledger_basis_sha256)
+                or ((portfolio_report.revision, portfolio_report.observed_at)
+                    == (previous.actual_revision, previous.actual_observed_at) and (
+                        portfolio_report.snapshot_sha256 != previous.actual_snapshot_sha256
+                        or portfolio_report.exposure_sha256 != previous.actual_exposure_sha256
+                        or portfolio_report.disposal_sha256 != previous.actual_disposal_sha256))):
             reasons.append(ShadowReason.CHECKPOINT_MISMATCH)
             return finish()
         prior_rows = {row.outcome_id: row for row in prior.outcomes}
@@ -469,5 +522,6 @@ def review_shadow(
         p.equity_aud, p.committed_capital_aud, p.planned_loss_aud,
     )
     checkpoint = ShadowCheckpoint(plan.sha256, checked, report.digest, actual.revision,
-                                  actual.observed_at, actual.snapshot_sha256)
+                                  actual.observed_at, actual.snapshot_sha256, ledger_basis,
+                                  portfolio_report.exposure_sha256, portfolio_report.disposal_sha256)
     return finish()

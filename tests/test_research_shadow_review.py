@@ -116,7 +116,7 @@ class ShadowReviewTests(unittest.TestCase):
         self.assertEqual(result, review())
         self.assertEqual(
             result.provenance_sha256,
-            "1ef76de76f7b9051fb80a59e982eda129afa349790f0fbb570ac3feaa327ab40",
+            "0cd525cd323d43383779510cccb742eefb9c2834066225418c50d5b4bc0d6728",
         )
         plan, rights, earlier, _ = fixture()
         pinned = tuple(PinnedObservation(row,row.digest) for row in earlier)
@@ -289,6 +289,8 @@ class ShadowReviewTests(unittest.TestCase):
         invalid_prior = ShadowCheckpoint(
             plan.sha256, at(0), first.checkpoint.outcome_digest, 1, T,
             first.checkpoint.actual_snapshot_sha256,
+            first.checkpoint.actual_ledger_basis_sha256,
+            first.checkpoint.actual_exposure_sha256, first.checkpoint.actual_disposal_sha256,
         )
         result = review(previous=invalid_prior)
         self.assertIn(ShadowReason.CHECKPOINT_MISMATCH, result.reasons)
@@ -307,3 +309,76 @@ class ShadowReviewTests(unittest.TestCase):
         self.assertIsNone(retry.newly_labelled_net_aud)
         self.assertEqual(retry.labelled_observation_net_aud, first.labelled_observation_net_aud)
         self.assertEqual(retry.actual, first.actual)
+
+    def test_same_revision_cash_alias_at_new_observation_abstains(self):
+        data = fixture()
+        first = review(data)
+        changed = make_evidence(opening=D("2000"), observed_at=at(35))
+        result = self._next_with_evidence(data, first, changed)
+        self.assertIn(ShadowReason.CHECKPOINT_MISMATCH, result.reasons)
+        self.assertIsNone(result.actual)
+
+    def _next_with_evidence(self, data, first, evidence):
+        plan, rights, _, later = data
+        return review_shadow(
+            plan, portfolio(LATER, evidence),
+            tuple(PinnedObservation(row, row.digest) for row in later), rights,
+            expected_plan_sha256=plan.sha256,
+            expected_outcome_digest=outcome_digest(plan, later, LATER),
+            previous=first.checkpoint, expected_previous_sha256=first.checkpoint.sha256,
+            now=LATER,
+        )
+
+    def test_same_revision_fresh_marks_can_change_equity(self):
+        data = fixture()
+        first = review(data)
+        snapshot, exposure, disposal = make_evidence(upper_price=D("45"), observed_at=at(35))
+        snapshot = replace(snapshot, positions=tuple(
+            replace(row, conservative_value_aud=D("130"), valuation_evidence_sha256="f"*64)
+            for row in snapshot.positions))
+        exposure = replace(exposure, snapshot_sha256=snapshot.sha256, held=tuple(
+            replace(row, mark_evidence_sha256="9"*64) for row in exposure.held))
+        result = self._next_with_evidence(data, first, (snapshot, exposure, disposal))
+        self.assertEqual(result.status, ShadowStatus.DESCRIPTIVE)
+        self.assertEqual(result.actual.cash_balance_aud, first.actual.cash_balance_aud)
+        self.assertEqual(result.actual.equity_aud, D("1004.97"))
+
+    def test_legitimate_increased_revision_can_change_ledger_totals(self):
+        data = fixture()
+        first = review(data)
+        snapshot, exposure, disposal = make_evidence(pending=False, observed_at=at(35))
+        snapshot = replace(snapshot, revision=2, balance=replace(snapshot.balance, revision=2),
+                           positions=tuple(replace(row, revision=2) for row in snapshot.positions))
+        exposure = replace(exposure, revision=2, snapshot_sha256=snapshot.sha256,
+                           held=tuple(replace(row, revision=2) for row in exposure.held),
+                           correlations=tuple(replace(row, revision=2) for row in exposure.correlations))
+        result = self._next_with_evidence(data, first, (snapshot, exposure, disposal))
+        self.assertEqual(result.status, ShadowStatus.DESCRIPTIVE)
+        self.assertEqual(result.actual.revision, 2)
+        self.assertEqual(result.actual.available_cash_aud, D("874.97"))
+
+    def test_same_revision_basis_includes_reserves_and_disposal(self):
+        data = fixture()
+        first = review(data)
+        for evidence in (
+            make_evidence(pending=False, observed_at=at(35)),
+            make_evidence(sales=(), observed_at=at(35)),
+            make_evidence(liabilities=D("6"), observed_at=at(35)),
+        ):
+            with self.subTest(evidence=evidence[0].balance):
+                result = self._next_with_evidence(data, first, evidence)
+                self.assertIn(ShadowReason.CHECKPOINT_MISMATCH, result.reasons)
+                self.assertIsNone(result.actual)
+
+    def test_same_timestamp_rejects_changed_mark_or_exposure_pin(self):
+        data = fixture()
+        first = review(data)
+        snapshot, exposure, disposal = make_evidence(upper_price=D("45"))
+        result = self._next_with_evidence(data, first, (snapshot, exposure, disposal))
+        self.assertIn(ShadowReason.CHECKPOINT_MISMATCH, result.reasons)
+        # Changed valuation with internally coherent exposure and same timestamp.
+        snapshot = replace(snapshot, positions=tuple(
+            replace(row, conservative_value_aud=D("130")) for row in snapshot.positions))
+        exposure = replace(exposure, snapshot_sha256=snapshot.sha256)
+        result = self._next_with_evidence(data, first, (snapshot, exposure, disposal))
+        self.assertIn(ShadowReason.CHECKPOINT_MISMATCH, result.reasons)
