@@ -5,11 +5,14 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from ai_quant.domain import Environment, Scope
+from ai_quant.contracts import canonical_hash
 from ai_quant.research_jobs import JobKind
 from ai_quant.research_schedule import (
+    ActiveJob,
     PlannedOccurrence,
     ResearchSchedule,
     ScheduleReason,
+    ScheduleState,
     finish_occurrence,
     initial_state,
     plan_schedule,
@@ -21,6 +24,29 @@ T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DATASET = "a" * 64
 PROTOCOL = "b" * 64
 SCOPE = Scope("fixture", Environment.HISTORICAL)
+
+
+def altered_occurrence(occurrence, **changes):
+    """Build a structurally valid occurrence with selected forged evidence."""
+    values = {
+        field: getattr(occurrence, field)
+        for field in (
+            "schedule_id", "schedule_digest", "cadence_key", "dedup_key",
+            "slot_index", "first_slot_index", "covered_slots", "cutoff_at",
+            "deadline_at",
+        )
+    }
+    values.update(changes)
+    values["dedup_key"] = canonical_hash({
+        "schema_version": 1,
+        "kind": "synthetic_research_occurrence_idempotency",
+        "schedule_id": values["schedule_id"],
+        "schedule_digest": values["schedule_digest"],
+        "cadence_key": values["cadence_key"],
+        "slot_index": values["slot_index"],
+        "cutoff_at": values["cutoff_at"],
+    })
+    return PlannedOccurrence(**values)
 
 
 def schedule(*, cadence=10, deadline=100, max_catchup=3, scope=SCOPE):
@@ -255,6 +281,207 @@ class ResearchScheduleTests(unittest.TestCase):
         state = initial_state(original)
         with self.assertRaisesRegex(ValueError, "different immutable schedule"):
             plan_schedule(changed, state, T0)
+
+    def test_typed_schedule_state_and_plan_contracts_reject_malformed_values(self):
+        spec = schedule()
+        state = initial_state(spec)
+        planned = plan_schedule(spec, state, T0)
+        occurrence = planned.occurrences[0]
+        active = ActiveJob(occurrence, T0)
+
+        with self.assertRaises(TypeError):
+            replace(spec, kind="baseline")
+        with self.assertRaisesRegex(ValueError, "watermark requires"):
+            ScheduleState(spec.schedule_digest, last_decided_index=0)
+        with self.assertRaises(TypeError):
+            ScheduleState(
+                spec.schedule_digest, T0, 0, active="not an active job",
+            )
+        with self.assertRaisesRegex(ValueError, "requires a decided"):
+            ScheduleState(spec.schedule_digest, active=active)
+        with self.assertRaisesRegex(ValueError, "lies beyond"):
+            plan_schedule(
+                spec, ScheduleState(spec.schedule_digest, T0, 1), T0,
+            )
+        with self.assertRaises(TypeError):
+            plan_schedule(object(), state, T0)
+        with self.assertRaises(TypeError):
+            plan_schedule(spec, object(), T0)
+        with self.assertRaises(TypeError):
+            initial_state(object())
+
+        other_spec = replace(schedule(), schedule_id="other-schedule")
+        other_occurrence = plan_schedule(
+            other_spec, initial_state(other_spec), T0,
+        ).occurrences[0]
+        with self.assertRaisesRegex(ValueError, "does not belong to decided state"):
+            ScheduleState(
+                spec.schedule_digest, T0, 0, ActiveJob(other_occurrence, T0),
+            )
+        with self.assertRaisesRegex(ValueError, "beyond stored observation"):
+            ScheduleState(
+                spec.schedule_digest, T0, 0,
+                ActiveJob(occurrence, T0 + timedelta(seconds=1)),
+            )
+
+        with self.assertRaises(TypeError):
+            replace(planned, reason="planned")
+        with self.assertRaisesRegex(ValueError, "occurrence tuple"):
+            replace(planned, occurrences=list(planned.occurrences))
+        with self.assertRaises(ValueError):
+            replace(planned, next_cutoff_at=T0.replace(tzinfo=None))
+        with self.assertRaises(TypeError):
+            replace(planned, state_after=object())
+        with self.assertRaisesRegex(ValueError, "different schedule"):
+            replace(planned, state_after=initial_state(schedule(deadline=101)))
+        with self.assertRaisesRegex(ValueError, "digest does not match"):
+            replace(planned, plan_digest="c" * 64)
+
+    def test_plan_rejects_misordered_and_internally_inconsistent_decisions(self):
+        spec = schedule()
+        planned = plan_schedule(spec, initial_state(spec), T0)
+        other_spec = replace(schedule(), schedule_id="other-schedule")
+        other = plan_schedule(
+            other_spec,
+            initial_state(other_spec),
+            T0,
+        ).occurrences[0]
+
+        with self.assertRaisesRegex(ValueError, "inconsistent or unordered"):
+            replace(planned, occurrences=(other,))
+        with self.assertRaisesRegex(ValueError, "at least one occurrence"):
+            replace(planned, occurrences=())
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            replace(planned, coalesced_slots=1)
+        with self.assertRaisesRegex(ValueError, "cannot contain occurrences"):
+            replace(planned, reason=ScheduleReason.NO_DUE)
+
+    def test_active_evidence_and_schedule_binding_reject_bad_chronology(self):
+        spec = schedule(deadline=10)
+        occurrence = plan_schedule(spec, initial_state(spec), T0).occurrences[0]
+
+        with self.assertRaises(TypeError):
+            ActiveJob("not an occurrence", T0)
+        with self.assertRaisesRegex(ValueError, "before its cutoff"):
+            ActiveJob(occurrence, T0 - timedelta(microseconds=1))
+        with self.assertRaisesRegex(ValueError, "Expired occurrence"):
+            ActiveJob(occurrence, occurrence.deadline_at)
+
+        wrong_id = altered_occurrence(occurrence, schedule_id="other-schedule")
+        state = ScheduleState(
+            spec.schedule_digest, T0, 0, ActiveJob(wrong_id, T0),
+        )
+        with self.assertRaisesRegex(ValueError, "does not match the schedule cadence"):
+            plan_schedule(spec, state, T0)
+
+        wrong_cadence = altered_occurrence(occurrence, cadence_key="c" * 64)
+        state = ScheduleState(
+            spec.schedule_digest, T0, 0, ActiveJob(wrong_cadence, T0),
+        )
+        with self.assertRaisesRegex(ValueError, "does not match the schedule cadence"):
+            plan_schedule(spec, state, T0)
+
+        wrong_timing = altered_occurrence(
+            occurrence,
+            cutoff_at=T0 + timedelta(seconds=1),
+            deadline_at=T0 + timedelta(seconds=10),
+        )
+        state = ScheduleState(
+            spec.schedule_digest, T0 + timedelta(seconds=2), 0,
+            ActiveJob(wrong_timing, T0 + timedelta(seconds=1)),
+        )
+        with self.assertRaisesRegex(ValueError, "does not match schedule timing"):
+            plan_schedule(spec, state, T0 + timedelta(seconds=2))
+
+    def test_start_and_finish_enforce_decision_and_observation_order(self):
+        spec = schedule(deadline=10)
+        occurrence = plan_schedule(spec, initial_state(spec), T0).occurrences[0]
+
+        with self.assertRaises(TypeError):
+            start_occurrence(spec, initial_state(spec), object(), now=T0)
+        with self.assertRaisesRegex(ValueError, "has not been decided"):
+            start_occurrence(spec, initial_state(spec), occurrence, now=T0)
+        decided = plan_schedule(spec, initial_state(spec), T0)
+        with self.assertRaisesRegex(ValueError, "observation regresses"):
+            start_occurrence(
+                spec, decided.state_after, occurrence,
+                now=T0 - timedelta(microseconds=1),
+            )
+        later_occurrence = plan_schedule(
+            spec, initial_state(spec),
+            T0 + timedelta(seconds=10),
+        ).occurrences[-1]
+        with self.assertRaisesRegex(ValueError, "slot has not been decided"):
+            start_occurrence(spec, decided.state_after, later_occurrence, now=T0)
+        with self.assertRaisesRegex(ValueError, "deadline has expired"):
+            start_occurrence(
+                spec, decided.state_after, occurrence, now=occurrence.deadline_at,
+            )
+        other_spec = replace(spec, schedule_id="other-schedule")
+        other_occurrence = plan_schedule(
+            other_spec, initial_state(other_spec), T0,
+        ).occurrences[0]
+        with self.assertRaisesRegex(ValueError, "does not bind this immutable schedule"):
+            start_occurrence(spec, decided.state_after, other_occurrence, now=T0)
+
+        mistimed = altered_occurrence(
+            occurrence,
+            cutoff_at=T0 + timedelta(seconds=1),
+            deadline_at=T0 + timedelta(seconds=10),
+        )
+        with self.assertRaisesRegex(ValueError, "does not match immutable schedule timing"):
+            start_occurrence(spec, decided.state_after, mistimed, now=T0 + timedelta(seconds=1))
+
+        active = start_occurrence(spec, decided.state_after, occurrence, now=T0)
+        with self.assertRaisesRegex(ValueError, "has no active occurrence"):
+            finish_occurrence(
+                spec, initial_state(spec), dedup_key=occurrence.dedup_key, now=T0,
+            )
+        with self.assertRaisesRegex(ValueError, "precedes its start"):
+            finish_occurrence(
+                spec, active, dedup_key=occurrence.dedup_key,
+                now=T0 - timedelta(microseconds=1),
+            )
+        advanced = ScheduleState(
+            spec.schedule_digest, T0 + timedelta(seconds=1), 0, active.active,
+        )
+        with self.assertRaisesRegex(ValueError, "observation regresses"):
+            finish_occurrence(
+                spec, advanced, dedup_key=occurrence.dedup_key, now=T0,
+            )
+        with self.assertRaisesRegex(ValueError, "observation regresses"):
+            finish_occurrence(
+                spec, advanced, dedup_key=occurrence.dedup_key,
+                now=T0 + timedelta(milliseconds=500),
+            )
+
+    def test_expiry_backpressure_and_utc_range_edges_are_deterministic(self):
+        spec = schedule(cadence=10, deadline=1)
+        expired_under_pressure = plan_schedule(
+            spec, initial_state(spec), T0 + timedelta(seconds=9), capacity=0,
+        )
+        self.assertEqual(expired_under_pressure.reason, ScheduleReason.DEADLINE_EXPIRED)
+        self.assertEqual(expired_under_pressure.skipped_expired, 1)
+
+        max_time = datetime.max.replace(tzinfo=timezone.utc)
+        at_utc_limit = plan_schedule(
+            schedule(cadence=10, deadline=1),
+            initial_state(schedule(cadence=10, deadline=1)),
+            max_time,
+        )
+        self.assertEqual(at_utc_limit.reason, ScheduleReason.DEADLINE_EXPIRED)
+        self.assertGreater(at_utc_limit.skipped_expired, 1)
+        self.assertIsNone(at_utc_limit.next_cutoff_at)
+
+        near_limit = schedule(
+            cadence=1, deadline=10,
+        )
+        near_limit = replace(
+            near_limit, anchor_at=max_time - timedelta(microseconds=500_000),
+        )
+        bounded = plan_schedule(near_limit, initial_state(near_limit), near_limit.anchor_at)
+        self.assertEqual(bounded.occurrences[0].deadline_at, max_time)
+        self.assertIsNone(bounded.next_cutoff_at)
 
 
 if __name__ == "__main__":
