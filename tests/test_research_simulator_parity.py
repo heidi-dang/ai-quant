@@ -1,0 +1,92 @@
+"""Independent fixed-integer oracle versus canonical paper fixture lifecycle."""
+from decimal import localcontext
+from unittest import TestCase
+from unittest.mock import patch
+
+from ai_quant.research_simulator_parity import fixture_suite_digest, qualify_simulator_parity
+
+
+class SimulatorParityTests(TestCase):
+    def test_fixed_suite_contains_terminal_partial_cancel_unknown_and_rejects(self):
+        receipt=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        self.assertTrue(receipt.parity_matched)
+        self.assertFalse(receipt.actionable)
+        self.assertFalse(receipt.external_adapter_qualified)
+        rows={case.case_id:case for case in receipt.cases}
+        self.assertEqual(rows["full"].steps[-1].observed.status,"reconciled")
+        self.assertEqual(rows["full"].steps[-1].observed.quantity_units,312500000)
+        self.assertEqual(rows["cancel-late-fill"].steps[-1].observed.status,"cancelled")
+        self.assertEqual(rows["cancel-late-fill"].steps[-1].observed.spent_units,228350000000000000)
+        self.assertEqual(rows["cancel-late-fill"].steps[-1].observed.released_units,412900000000000000)
+        self.assertEqual(rows["unknown-recovery"].steps[-2].observed.status,"unknown")
+        self.assertEqual(rows["unknown-recovery"].steps[-2].observed.retained_units,641250000000000000)
+        self.assertEqual(rows["unknown-recovery"].steps[-1].observed.status,"reconciled")
+        for name in ("overfill","fee-overrun","price-overrun","stale-sequence","duplicate-fill",
+                     "premature-final","wrong-final","post-terminal","conflicting-event"):
+            self.assertTrue(rows[name].steps[-1].expected.rejected,name)
+            self.assertTrue(rows[name].steps[-1].observed.rejected,name)
+
+    def test_determinism_pin_and_decimal_context(self):
+        pin=fixture_suite_digest()
+        self.assertEqual(pin,"389797aab0a921f11be7df02d52eb8938b720331f06d6a406492d15a114bc1f1")
+        first=qualify_simulator_parity(expected_suite_sha256=pin)
+        with localcontext() as context:
+            context.prec=2
+            self.assertEqual(first,qualify_simulator_parity(expected_suite_sha256=pin))
+        with self.assertRaises(ValueError):
+            qualify_simulator_parity(expected_suite_sha256="0"*64)
+        self.assertEqual(first.digest,"59f2ad0068df98b7306dc92175537fea2431b2c0ba1ef72ad4ba065729b8130a")
+        self.assertEqual(first.suite_sha256,pin)
+
+    def test_independent_oracle_detects_adapter_cash_or_rejection_regression(self):
+        from dataclasses import replace
+        from ai_quant import research_simulator_parity as parity
+        original=parity.replay_order
+        def wrong(*args,**kwargs):
+            replay=original(*args,**kwargs)
+            if replay.state.status.value=="partially_filled":
+                return replace(replay,state=replace(replay.state,cash_spent_aud=replay.state.fees_aud))
+            return replay
+        with patch.object(parity,"replay_order",side_effect=wrong):
+            result=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        self.assertFalse(result.parity_matched)
+        self.assertFalse(result.actionable)
+        self.assertTrue(any(not step.matched for case in result.cases for step in case.steps))
+
+    def test_duplicate_must_preserve_canonical_adapter_hash(self):
+        from dataclasses import replace
+        from ai_quant import research_simulator_parity as parity
+        original=parity.replay_order
+        def wrong(intent,pairs,**kwargs):
+            result=original(intent,pairs,**kwargs)
+            if len(pairs)==2 and pairs[0]==pairs[1]:
+                return replace(result,replay_hash="0"*64)
+            return result
+        with patch.object(parity,"replay_order",side_effect=wrong):
+            result=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        self.assertFalse(result.parity_matched)
+        case=next(case for case in result.cases if case.case_id=="duplicate")
+        self.assertFalse(case.steps[1].matched)
+
+    def test_independent_settlement_receipt_and_outside_lattice_denied(self):
+        from dataclasses import replace
+        from decimal import Decimal
+        from ai_quant import research_simulator_parity as parity
+        original=parity.replay_order
+        def wrong_settlement(*args,**kwargs):
+            result=original(*args,**kwargs)
+            if result.settlement is not None and result.settlement.terminal_status=="filled":
+                return replace(result,settlement=replace(result.settlement,fee_aud=Decimal("0")))
+            return result
+        with patch.object(parity,"replay_order",side_effect=wrong_settlement):
+            receipt=qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
+        self.assertFalse(receipt.parity_matched)
+        full=next(case for case in receipt.cases if case.case_id=="full")
+        self.assertEqual(full.steps[-1].observed.status,"settlement-mismatch")
+        for malformed in (1,Decimal("0.00000000000000001")):
+            def wrong_precision(*args,**kwargs):
+                result=original(*args,**kwargs)
+                return replace(result,state=replace(result.state,cash_spent_aud=malformed))
+            with patch.object(parity,"replay_order",side_effect=wrong_precision):
+                with self.assertRaisesRegex(ValueError,"Adapter output"):
+                    qualify_simulator_parity(expected_suite_sha256=fixture_suite_digest())
