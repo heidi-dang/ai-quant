@@ -94,7 +94,7 @@ class OpportunityReportTests(unittest.TestCase):
         self.assertEqual(report.sha256, make_report().sha256)
         self.assertEqual(
             report.sha256,
-            "a27ae8f55574b3c76d4ded7177482f17786f10c2dd548cdc3b6ed37895df64ef",
+            "b62a4becc5eb5cdac618d7851ec24c0998f4ac3a4591abeaada6fef997c91364",
         )
         with localcontext() as context:
             context.prec = 2
@@ -360,12 +360,14 @@ class OpportunityReportTests(unittest.TestCase):
             verify_opportunity_report(report, expected_report_sha256="not-a-digest")
         with self.assertRaises(TypeError):
             verify_opportunity_report(object(), expected_report_sha256=report.sha256)
+        with self.assertRaises(OpportunityReportError):
+            make_report(scope=Scope("other",Environment.PAPER))
+        self.assertFalse(verify_opportunity_report(report,expected_report_sha256="a27ae8f55574b3c76d4ded7177482f17786f10c2dd548cdc3b6ed37895df64ef"))
         changed_risks = (replace(RISKS[0], statement="A different explicit contrarian risk."),
                          RISKS[1])
         for changes in (
             {"report_id": "opportunity-2"},
             {"report_version": 2},
-            {"scope": Scope("other", Environment.PAPER)},
             {"cutoff": CUTOFF + timedelta(seconds=1)},
             {"contrarian_risks": changed_risks},
         ):

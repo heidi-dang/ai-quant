@@ -51,6 +51,9 @@ def dependency_check(source):
         for node in ast.walk(tree):
             modules = ([a.name for a in node.names] if isinstance(node, ast.Import)
                        else [node.module] if isinstance(node, ast.ImportFrom) else [])
+            if isinstance(node, ast.ImportFrom) and node.module == "ai_quant" and any(
+                    item.name not in {"LIVE_TRADING_ENABLED", "RELEASE_QUALIFIED"} for item in node.names):
+                raise RuntimeError(f"Unapproved root-package fixture import: {name}")
             for module in modules:
                 if module is None or (
                     module.split(".")[0] not in STANDARD
