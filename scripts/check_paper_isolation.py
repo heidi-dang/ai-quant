@@ -32,6 +32,7 @@ RESEARCH = (
     "research_regime_adaptation", "research_discovery", "research_market_view", "research_learning_view",
     "research_acquisition_plan", "research_competition", "research_demo_isolation",
     "research_challenger_fixture", "research_dot_client", "research_instrument_stress", "research_okx_fixture",
+    "research_model_lifecycle",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
