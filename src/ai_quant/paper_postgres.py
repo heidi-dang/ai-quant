@@ -5,10 +5,13 @@ an isolated, local-only synthetic database connection. It is not the future
 independent ledger authority or a production database configuration.
 """
 
+from contextlib import contextmanager
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 import re
 
+from ai_quant.contracts import canonical_hash, canonical_json
 from ai_quant.domain import Environment, Scope
+from ai_quant.event_wire import WireEvidence, parse_event_wire
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -109,3 +112,79 @@ class PaperPostgresFixtureStore:
                 if row is None or len(row) != 1 or type(row[0]) is not bool:
                     raise ValueError("Unexpected settlement receipt")
                 return row[0]
+
+
+    @contextmanager
+    def lock_reservation(self, scope: Scope, reservation_id: str, proposal_digest: str,
+                         commitment_aud: Decimal):
+        """Serialize fixture replay and terminal settlement with other sleeve writers."""
+        sleeve = _paper_sleeve(scope)
+        commitment = _amount(commitment_aud, positive=True)
+        reservation_id = _identity(reservation_id)
+        proposal_digest = _digest(proposal_digest)
+        with self._connection.transaction():
+            with self._connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT sleeve_id FROM paper_ledger.sleeves "
+                    "WHERE environment=%s AND sleeve_id=%s FOR UPDATE", ("paper", sleeve),
+                )
+                if cursor.fetchone() != (sleeve,):
+                    raise ValueError("Unknown paper sleeve")
+                cursor.execute(
+                    "SELECT proposal_digest,commitment_aud FROM paper_ledger.reservations "
+                    "WHERE environment=%s AND sleeve_id=%s AND reservation_id=%s",
+                    ("paper", sleeve, reservation_id),
+                )
+                if cursor.fetchone() != (proposal_digest, commitment):
+                    raise ValueError("Paper evidence does not match the recorded reservation")
+            yield
+
+    def append_event(self, scope: Scope, reservation_id: str, raw: bytes) -> bool:
+        """Persist an already validated canonical paper wire record as immutable evidence."""
+        sleeve = _paper_sleeve(scope)
+        record = parse_event_wire(raw)
+        envelope, payload = record.to_pair()
+        reservation_id = _identity(reservation_id)
+        if envelope.scope != scope or envelope.correlation_id != reservation_id:
+            raise ValueError("Paper event does not match reservation scope and identity")
+        envelope_json = canonical_json(envelope.to_dict()).decode("utf-8")
+        payload_json = canonical_json(payload).decode("utf-8")
+        parameters = ("paper", sleeve, reservation_id, envelope_json,
+                      canonical_hash(envelope.to_dict()), payload_json)
+        with self._connection.transaction():
+            with self._connection.cursor() as cursor:
+                cursor.execute("SELECT paper_ledger.append_event(%s,%s,%s,%s,%s,%s)", parameters)
+                row = cursor.fetchone()
+                if row is None or len(row) != 1 or type(row[0]) is not bool:
+                    raise ValueError("Unexpected paper event receipt")
+                return row[0]
+
+    def read_events(self, scope: Scope, reservation_id: str) -> tuple[WireEvidence, ...]:
+        """Read and revalidate a bounded immutable sequence before replay."""
+        sleeve = _paper_sleeve(scope)
+        reservation_id = _identity(reservation_id)
+        with self._connection.transaction():
+            with self._connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT envelope_json,payload_json,envelope_digest,payload_digest,source_seq "
+                    "FROM paper_ledger.event_inbox "
+                    "WHERE environment=%s AND sleeve_id=%s AND reservation_id=%s "
+                    "ORDER BY source_seq LIMIT 10001", ("paper", sleeve, reservation_id),
+                )
+                rows = cursor.fetchall()
+        if len(rows) > 10000:
+            raise ValueError("Paper event inbox exceeds fixture replay bound")
+        records = []
+        for index, (envelope_json, payload_json, envelope_digest, payload_digest, seq) in enumerate(rows, 1):
+            if type(envelope_json) is not str or type(payload_json) is not str:
+                raise ValueError("Unexpected stored event representation")
+            raw = ('{"envelope":' + envelope_json + ',"payload":' + payload_json + '}').encode("utf-8")
+            evidence = parse_event_wire(raw)
+            envelope = evidence.envelope
+            if (seq != index or envelope.source_seq != seq
+                    or envelope.scope != scope or envelope.correlation_id != reservation_id
+                    or canonical_hash(envelope.to_dict()) != envelope_digest
+                    or envelope.payload_hash != payload_digest):
+                raise ValueError("Stored paper event identity, sequence or digest does not match")
+            records.append(evidence)
+        return tuple(records)
