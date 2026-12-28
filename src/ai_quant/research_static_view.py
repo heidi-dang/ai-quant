@@ -43,6 +43,12 @@ _MANDATE_KEYS = {
     "max_notional_pct",
     "max_loss_pct",
 }
+_MAX_DECIMAL_CHARS = 128
+_MAX_MARKET_BARS = 4096
+_MAX_MARKET_LEVELS = 2048
+_MAX_MARKET_BADGES = 1024
+_MAX_RENDERED_BYTES = 2 * 1024 * 1024
+_INVALID_MARKET_BADGES = frozenset({"stale", "missing", "gapped"})
 
 
 class ResearchStaticViewError(ValueError):
@@ -77,6 +83,21 @@ def _timestamp(value: object, name: str) -> str:
 def _decimal(value: object, name: str) -> str:
     if type(value) is not Decimal or not value.is_finite():
         raise ResearchStaticViewError(f"{name} must be an exact finite decimal")
+    parts = value.as_tuple()
+    digits = len(parts.digits)
+    if parts.exponent >= 0:
+        width = digits + parts.exponent
+    else:
+        decimal_position = digits + parts.exponent
+        width = (
+            digits + 1
+            if decimal_position > 0
+            else 2 - decimal_position + digits
+        )
+    if parts.sign:
+        width += 1
+    if width > _MAX_DECIMAL_CHARS:
+        raise ResearchStaticViewError(f"{name} exceeds the rendered decimal bound")
     return format(value, "f")
 
 
@@ -96,33 +117,51 @@ def _validate_market(view: object, expected: str) -> MarketView:
     )):
         raise ResearchStaticViewError("Market instrument rows must be typed and immutable")
     total_venues = 0
+    total_bars = total_levels = total_badges = 0
     for instrument in view.instruments:
         if (type(instrument.symbol) is not str
                 or type(instrument.badges) is not tuple
+                or len(instrument.badges) > _MAX_MARKET_BADGES
                 or any(type(badge) is not str for badge in instrument.badges)
                 or type(instrument.venues) is not tuple
+                or len(instrument.venues) > 256
                 or any(type(venue) is not VenueView for venue in instrument.venues)):
             raise ResearchStaticViewError("Malformed market instrument projection")
         total_venues += len(instrument.venues)
+        total_badges += len(instrument.badges)
         if total_venues > 256:
             raise ResearchStaticViewError("Market venue rows exceed the renderer bound")
+        if total_badges > _MAX_MARKET_BADGES:
+            raise ResearchStaticViewError("Market badges exceed the renderer bound")
         if len(instrument.symbol) > 65 or any(len(badge) > 96 for badge in instrument.badges):
             raise ResearchStaticViewError("Market display text exceeds its bound")
         for venue in instrument.venues:
             if (type(venue.venue) is not str
                     or type(venue.badges) is not tuple
+                    or len(venue.badges) > _MAX_MARKET_BADGES
                     or any(type(badge) is not str for badge in venue.badges)
                     or type(venue.bars) is not tuple
+                    or len(venue.bars) > 128
                     or any(type(row) is not ProjectedBar for row in venue.bars)
                     or type(venue.bids) is not tuple
+                    or len(venue.bids) > _MAX_MARKET_LEVELS
                     or any(type(row) is not ProjectedLevel for row in venue.bids)
                     or type(venue.asks) is not tuple
+                    or len(venue.asks) > _MAX_MARKET_LEVELS
                     or any(type(row) is not ProjectedLevel for row in venue.asks)):
                 raise ResearchStaticViewError("Malformed market venue projection")
             if (len(venue.venue) > 128 or any(len(badge) > 96 for badge in venue.badges)
-                    or len(venue.bars) > 128
-                    or len(venue.bids) > 100_000 or len(venue.asks) > 100_000):
+                    or len(venue.bids) + len(venue.asks) > _MAX_MARKET_LEVELS):
                 raise ResearchStaticViewError("Market display rows exceed renderer bounds")
+            total_bars += len(venue.bars)
+            total_levels += len(venue.bids) + len(venue.asks)
+            total_badges += len(venue.badges)
+            if total_bars > _MAX_MARKET_BARS:
+                raise ResearchStaticViewError("Aggregate market bars exceed the renderer bound")
+            if total_levels > _MAX_MARKET_LEVELS:
+                raise ResearchStaticViewError("Aggregate market levels exceed the renderer bound")
+            if total_badges > _MAX_MARKET_BADGES:
+                raise ResearchStaticViewError("Market badges exceed the renderer bound")
             for name in (
                 "bar_end", "bar_observed_at", "book_source_at", "book_assessed_at",
             ):
@@ -155,6 +194,10 @@ def _validate_admin(view: object, expected: str) -> PaperAdminProjection:
     if not valid:
         raise ResearchStaticViewError("Administration projection digest verification failed")
     _matches_pin(view.projection_digest, expected, "Administration projection")
+    if (type(view.scope) is not Scope
+            or type(view.scope.sleeve) is not str
+            or len(view.scope.sleeve) > 64):
+        raise ResearchStaticViewError("Administration scope is malformed or unbounded")
     _timestamp(view.checked_at, "Administration checked-at")
     _timestamp(view.activated_at, "Mandate activation")
     _timestamp(view.expires_at, "Mandate expiry")
@@ -172,8 +215,10 @@ def _validate_admin(view: object, expected: str) -> PaperAdminProjection:
             or view.capabilities.cancel_protection is not False):
         raise ResearchStaticViewError("Administration projection is not strictly read-only")
     if (type(view.reviews) is not tuple
+            or len(view.reviews) > 128
             or any(type(row) is not AdminReviewEvidence for row in view.reviews)
             or type(view.reports) is not tuple
+            or len(view.reports) > 32
             or any(type(row) is not AdminReportEvidence for row in view.reports)):
         raise ResearchStaticViewError("Malformed administration evidence rows")
     return view
@@ -190,8 +235,11 @@ def _validate_learning(view: object, expected: str) -> LearningDashboardProjecti
     _timestamp(view.generated_at, "Learning dashboard generation time")
     if (type(view.scope) is not Scope
             or view.scope.environment is not Environment.HISTORICAL
+            or type(view.scope.sleeve) is not str
+            or len(view.scope.sleeve) > 64
             or not view.scope.sleeve.startswith(("fixture-", "synthetic-"))
             or type(view.synthetic_learner_id) is not str
+            or len(view.synthetic_learner_id) > 64
             or not view.synthetic_learner_id.startswith(("fixture-", "synthetic-"))):
         raise ResearchStaticViewError("A historical synthetic learning scope is required")
     if view.promotion_enabled is not False or view.actions_enabled is not False:
@@ -249,19 +297,69 @@ def _validate_learning(view: object, expected: str) -> LearningDashboardProjecti
     ):
         raise ResearchStaticViewError("Invalid per-subject learning progress")
     receipt_ids = []
+    subject_exercises: dict[str, set[str]] = {
+        subject_id: set() for subject_id in subject_ids
+    }
+    exercise_evidence = set()
+    worksheet_ids = set()
+    worksheet_digests = set()
     for row in view.receipts:
         if (type(row.kind) is not EvidenceKind
                 or type(row.status) is not EvidenceStatus
                 or type(row.freshness) is not EvidenceFreshness
                 or type(row.receipt_id) is not str
+                or not row.receipt_id
                 or len(row.receipt_id) > 64
                 or type(row.evidence_id) is not str
+                or not row.evidence_id
                 or len(row.evidence_id) > 64):
             raise ResearchStaticViewError("Invalid learning receipt display values")
         _timestamp(row.submitted_at, "Learning receipt submission time")
         receipt_ids.append(row.receipt_id)
+        if row.kind is EvidenceKind.EXERCISE:
+            if (type(row.subject_id) is not str
+                    or row.subject_id not in subject_exercises
+                    or row.learner_id != view.synthetic_learner_id
+                    or type(row.worksheet_id) is not str
+                    or not row.worksheet_id
+                    or len(row.worksheet_id) > 64
+                    or type(row.worksheet_sha256) is not str
+                    or _SHA256.fullmatch(row.worksheet_sha256) is None
+                    or type(row.work_observed_at) is not datetime):
+                raise ResearchStaticViewError(
+                    "Exercise receipts require the scoped learner and worksheet evidence"
+                )
+            work_at = _timestamp(row.work_observed_at, "Exercise work observed-at")
+            submitted_at = _timestamp(row.submitted_at, "Learning receipt submission time")
+            generated_at = _timestamp(
+                view.generated_at, "Learning dashboard generation time",
+            )
+            if work_at > submitted_at or submitted_at > generated_at:
+                raise ResearchStaticViewError(
+                    "Exercise work and receipt submission must precede the dashboard"
+                )
+            evidence_key = (row.subject_id, row.evidence_id)
+            if (evidence_key in exercise_evidence
+                    or row.worksheet_id in worksheet_ids
+                    or row.worksheet_sha256 in worksheet_digests):
+                raise ResearchStaticViewError("Exercise evidence or worksheet was reused")
+            exercise_evidence.add(evidence_key)
+            worksheet_ids.add(row.worksheet_id)
+            worksheet_digests.add(row.worksheet_sha256)
+            if (row.status is EvidenceStatus.VERIFIED
+                    and row.freshness is EvidenceFreshness.CURRENT):
+                subject_exercises[row.subject_id].add(row.evidence_id)
     if len(set(receipt_ids)) != len(receipt_ids):
         raise ResearchStaticViewError("Learning receipt identities must be unique")
+    for subject in view.subjects:
+        actual_count = len(subject_exercises[subject.subject_id])
+        if (subject.verified_exercise_count != actual_count
+                or subject.complete != (
+                    actual_count == subject.required_exercise_count
+                )):
+            raise ResearchStaticViewError(
+                "Learning subject progress disagrees with distinct current worksheet receipts"
+            )
     if (view.failed_receipt_count != sum(
             row.status is EvidenceStatus.FAILED for row in view.receipts)
             or view.unqualified_receipt_count != sum(
@@ -300,9 +398,15 @@ def _badges(names: Iterable[str], *, rights_unqualified: bool = False) -> str:
     return "".join(result)
 
 
+def _has_invalid_market_badge(names: Iterable[str]) -> bool:
+    return any(name.casefold() in _INVALID_MARKET_BADGES for name in names)
+
+
 def _render_market(view: MarketView) -> str:
     sections = []
-    for instrument in view.instruments:
+    for instrument_index, instrument in enumerate(view.instruments):
+        instrument_invalid = _has_invalid_market_badge(instrument.badges)
+        badges = _badges(instrument.badges)
         if not instrument.venues:
             content = (
                 f'<p class="empty-state">No venue evidence is available for '
@@ -310,10 +414,12 @@ def _render_market(view: MarketView) -> str:
                 "No current validated bar values. "
                 "No current validated bid or ask values.</p>"
             )
-            badges = _badges(instrument.badges)
         else:
             venues = []
             for venue in instrument.venues:
+                suppress_values = (
+                    instrument_invalid or _has_invalid_market_badge(venue.badges)
+                )
                 bars = []
                 for row in venue.bars:
                     if row.status == "missing":
@@ -324,7 +430,7 @@ def _render_market(view: MarketView) -> str:
                             '</td><td colspan="6"><span class="badge">MISSING</span>'
                             " No bar was projected.</td></tr>"
                         )
-                    else:
+                    elif not suppress_values:
                         cells = (
                             _timestamp(row.end, "Bar end"),
                             _decimal(row.open, "Bar open"),
@@ -337,6 +443,11 @@ def _render_market(view: MarketView) -> str:
                         bars.append("<tr>" + "".join(
                             f"<td>{_escape(value)}</td>" for value in cells
                         ) + "</tr>")
+                if suppress_values and any(row.status == "bar" for row in venue.bars):
+                    bars.append(
+                        '<tr><td colspan="7">Current bar values suppressed because '
+                        "market evidence is stale, missing, or gapped.</td></tr>"
+                    )
                 if bars:
                     bar_content = (
                         '<div class="table-wrap"><table><caption>Projected bars</caption>'
@@ -349,11 +460,21 @@ def _render_market(view: MarketView) -> str:
                 else:
                     bar_content = '<p class="empty-state">No current validated bar values.</p>'
 
-                def level_table(label: str, levels: tuple[ProjectedLevel, ...]) -> str:
-                    if not levels:
+                def level_table(
+                    label: str,
+                    levels: tuple[ProjectedLevel, ...],
+                    suppressed: bool,
+                ) -> str:
+                    if not levels or suppressed:
                         return (
                             f'<section><h4>{_escape(label)}</h4><p class="empty-state">'
-                            "No current validated bid or ask values.</p></section>"
+                            + (
+                                "Current values suppressed because market evidence is "
+                                "stale, missing, or gapped."
+                                if suppressed and levels
+                                else "No current validated bid or ask values."
+                            )
+                            + "</p></section>"
                         )
                     rows = "".join(
                         "<tr>"
@@ -390,17 +511,16 @@ def _render_market(view: MarketView) -> str:
                     f"{timestamp_list}"
                     f"<h4>Bars</h4>{bar_content}"
                     '<div class="book-grid">'
-                    f"{level_table('Bids', venue.bids)}"
-                    f"{level_table('Asks', venue.asks)}"
+                    f"{level_table('Bids', venue.bids, suppress_values)}"
+                    f"{level_table('Asks', venue.asks, suppress_values)}"
                     "</div></article>"
                 )
             content = '<div class="card-grid">' + "".join(venues) + "</div>"
-            badges = ""
         sections.append(
-            '<section class="panel" aria-labelledby="market-'
-            f'{_escape(instrument.symbol.replace("/", "-"))}">'
-            f'<div class="section-heading"><h3 id="market-'
-            f'{_escape(instrument.symbol.replace("/", "-"))}">'
+            '<section class="panel" aria-labelledby="market-instrument-'
+            f'{instrument_index}">'
+            f'<div class="section-heading"><h3 id="market-instrument-'
+            f'{instrument_index}">'
             f"{_escape(instrument.symbol)}</h3>"
             f'<div class="badges">{badges}</div></div>{content}</section>'
         )
@@ -491,6 +611,9 @@ def _render_admin(view: PaperAdminProjection) -> str:
         f'<span>Checked <time>'
         f'{_escape(_timestamp(view.checked_at, "Admin checked-at"))}</time></span>'
         "</p>"
+        f'<p class="muted">Admin scope: {_escape(view.scope.environment.value)} / '
+        f'{_escape(view.scope.sleeve)} · Checked-at cutoff: '
+        f'<time>{_escape(_timestamp(view.checked_at, "Admin checked-at"))}</time></p>'
         '<p class="notice">No approval or execution authority. This projection cannot '
         "change mandate, reviews, or account state.</p>"
         '<h3>Four mandate parameters</h3>'
@@ -564,7 +687,9 @@ def _render_learning(view: LearningDashboardProjection) -> str:
         f'{_escape(view.subject_count)} subjects complete</span></p>'
         f"{issues}"
         f'<p class="muted">Synthetic learner: {_escape(view.synthetic_learner_id)} · '
-        f'Generated <time>{_escape(_timestamp(view.generated_at, "Dashboard generated-at"))}'
+        f'Learning scope: {_escape(view.scope.environment.value)} / '
+        f'{_escape(view.scope.sleeve)} · Generated-at cutoff: '
+        f'<time>{_escape(_timestamp(view.generated_at, "Dashboard generated-at"))}'
         "</time></p>"
         '<div class="table-wrap"><table><caption>Per-subject verified progress</caption>'
         '<thead><tr><th scope="col">Subject</th><th scope="col">Verified / required</th>'
@@ -653,7 +778,7 @@ def render_research_static_view(
     market_view = _validate_market(market, market_pin)
     admin_view = _validate_admin(admin, admin_pin)
     learning_view = _validate_learning(learning, learning_pin)
-    return (
+    document = (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -670,7 +795,8 @@ def render_research_static_view(
         '<span class="badge">SYNTHETIC ONLY</span>'
         '<span class="badge">NON-ACTIONABLE</span>'
         '<span class="badge">RIGHTS UNQUALIFIED</span>'
-        f'<span>Market cutoff: <time>{_escape(_timestamp(market_view.cutoff, "Market cutoff"))}'
+        f'<span>Market scope: synthetic fixture projection · Market cutoff: <time>'
+        f'{_escape(_timestamp(market_view.cutoff, "Market cutoff"))}'
         "</time></span></div></header>"
         '<main id="main-content"><section class="panel" aria-labelledby="market-heading">'
         '<h2 id="market-heading">Market terminal</h2>'
@@ -683,6 +809,9 @@ def render_research_static_view(
         '<footer class="footer">Read-only static rendering · no network requests, '
         "external assets, controls, or persistence.</footer></div></body></html>"
     )
+    if len(document.encode("utf-8")) > _MAX_RENDERED_BYTES:
+        raise ResearchStaticViewError("Rendered document exceeds the byte bound")
+    return document
 
 
 __all__ = ["ResearchStaticViewError", "render_research_static_view"]
