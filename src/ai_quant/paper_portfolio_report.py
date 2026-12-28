@@ -23,6 +23,7 @@ from decimal import (
     localcontext,
 )
 from enum import Enum
+from collections import defaultdict
 import hmac
 import re
 from uuid import UUID
@@ -242,7 +243,7 @@ def _decimal_ok(value: object, *, scale: int, signed: bool = False,
                 positive: bool = False) -> bool:
     if type(value) is not Decimal:
         return False
-    if not value.is_finite() or value > _MAX_AGGREGATE:
+    if not value.is_finite() or not -_MAX_AGGREGATE <= value <= _MAX_AGGREGATE:
         return False
     if value.is_signed() and (not signed or value.is_zero()):
         return False
@@ -264,7 +265,7 @@ def _plain(value: object) -> object:
     if type(value) is tuple:
         return [_plain(item) for item in value]
     if type(value) in (PositionProjection, ExposureProjection, ActualPortfolio,
-                       HypotheticalDisposalProjection):
+                       HypotheticalDisposalProjection, DisposalReceipt, LotMatch, RemainingLot):
         return {field.name: _plain(getattr(value, field.name)) for field in fields(value)}
     return value
 
@@ -478,7 +479,7 @@ def _valid_receipt(receipt: object) -> bool:
             and _decimal_ok(receipt.quantity, scale=8)
             and _decimal_ok(receipt.gross_proceeds_aud, scale=16)
             and _decimal_ok(receipt.disposal_fees_aud, scale=16)
-            and _decimal_ok(receipt.net_proceeds_aud, scale=16)
+            and _decimal_ok(receipt.net_proceeds_aud, scale=16, signed=True)
             and _decimal_ok(receipt.cost_basis_aud, scale=16)
             and _decimal_ok(receipt.realized_pnl_aud, scale=16, signed=True)):
         return False
@@ -523,7 +524,7 @@ def _valid_remaining_lot(lot: object, scope: Scope) -> bool:
 
 
 def _check_disposal(disposal: DisposalReport, snapshot: PaperRiskSnapshotEvidence,
-                    scope: Scope, expected_digest: str, checked: datetime
+                    exposure: ExposureEvidence, scope: Scope, expected_digest: str, checked: datetime
                     ) -> tuple[set[PortfolioReason], HypotheticalDisposalProjection | None, str]:
     issues: set[PortfolioReason] = set()
     raw_digest = disposal.evidence_digest
@@ -554,6 +555,10 @@ def _check_disposal(disposal: DisposalReport, snapshot: PaperRiskSnapshotEvidenc
         issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
     if not _decimal_ok(disposal.realized_pnl_aud, scale=16, signed=True):
         issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+    # These fields enter the canonical producer hash below; avoid hashing
+    # malformed report payloads or claiming a numeric result from them.
+    if issues.intersection({PortfolioReason.SCOPE_MISMATCH, PortfolioReason.INCONSISTENT_EVIDENCE}):
+        return issues, None, digest
     if (type(disposal.disposals) is not tuple or len(disposal.disposals) > _MAX_RECEIPTS
             or type(disposal.remaining_lots) is not tuple
             or len(disposal.remaining_lots) > _MAX_RECEIPTS):
@@ -567,6 +572,23 @@ def _check_disposal(disposal: DisposalReport, snapshot: PaperRiskSnapshotEvidenc
     if any(not _valid_remaining_lot(row, scope) for row in lots):
         issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
         return issues, None, digest
+    # A DisposalReport is a frozen aggregate, not a self-authenticating proof.
+    # Recompute the exact producer's canonical content digest before comparing
+    # the independent pin. An externally reissued pin is not source identity.
+    recomputed = canonical_hash({
+        "schema_version": 1, "kind": "hypothetical_disposal_accounting",
+        "scope": _scope_wire(disposal.scope),
+        "acquisition_evidence_digest": disposal.acquisition_evidence_digest,
+        "rounding_policy": disposal.rounding_policy,
+        "disposals": _plain(receipts), "remaining_lots": _plain(lots),
+        "remaining_cost_basis_aud": format(disposal.remaining_cost_basis_aud, "f"),
+        "realized_pnl_aud": format(disposal.realized_pnl_aud, "f"),
+    })
+    if not hmac.compare_digest(recomputed, digest) or not hmac.compare_digest(recomputed, expected_digest):
+        issues.add(PortfolioReason.DIGEST_MISMATCH)
+    if any(position.position_evidence_sha256 != disposal.acquisition_evidence_digest
+           for position in snapshot.positions):
+        issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
     receipt_ids = tuple(row.disposal_id for row in receipts)
     if receipt_ids != tuple(sorted(set(receipt_ids))):
         issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
@@ -589,47 +611,94 @@ def _check_disposal(disposal: DisposalReport, snapshot: PaperRiskSnapshotEvidenc
         if any(row.confirmed_at > checked for row in lots):
             issues.add(PortfolioReason.STALE_OR_FUTURE_EVIDENCE)
 
-        order_symbol: dict[str, str] = {}
-        snapshot_quantity: dict[str, Decimal] = {}
-        snapshot_cost: dict[str, Decimal] = {}
-        for position in snapshot.positions:
-            snapshot_quantity[position.symbol] = position.quantity
-            snapshot_cost[position.symbol] = (
-                position.principal_cost_aud + position.paid_fees_aud)
-            for order_id in position.order_ids:
-                order_symbol[order_id] = position.symbol
-        original_quantity: dict[str, Decimal] = {}
-        original_cost: dict[str, Decimal] = {}
+        # Reconcile the independently pinned acquisition order quantities and
+        # principal, not merely pooled per-symbol totals. Paid acquisition
+        # fees are verified at snapshot position level (the held rows do not
+        # carry per-order fee evidence). Full FIFO authenticity still requires
+        # the original acquisition and sell event replay, not this projection.
+        held = {row.order_id: row for row in exposure.held}
+        orders = {order_id: position for position in snapshot.positions
+                  for order_id in position.order_ids}
+        pending_ids = {row.order_id for row in snapshot.commitments}
+        if set(receipt_ids).intersection(set(orders) | pending_ids):
+            issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
         remaining_lots = {(lot.acquisition_order_id, lot.acquisition_fill_id): lot
                           for lot in lots}
+        original_by_order = defaultdict(lambda: [_ZERO, _ZERO, _ZERO])
+        matched_by_lot = defaultdict(lambda: [_ZERO, _ZERO, _ZERO])
+        lot_market = {}
+        fill_owners = {}
+        sell_owners = {}
+        distinct_matches = set()
         for lot in lots:
-            symbol = order_symbol.get(lot.acquisition_order_id)
-            if symbol is None or symbol != lot.symbol:
+            order = held.get(lot.acquisition_order_id)
+            if (lot.acquisition_order_id not in orders or order is None
+                    or (lot.venue, lot.symbol) != (order.venue, order.symbol)):
                 issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
                 continue
-            original_quantity[symbol] = (
-                original_quantity.get(symbol, _ZERO) + lot.original_quantity)
-            original_cost[symbol] = (
-                original_cost.get(symbol, _ZERO)
-                + lot.original_principal_aud + lot.original_fees_aud)
+            key = (lot.acquisition_order_id, lot.acquisition_fill_id)
+            lot_market[key] = (lot.venue, lot.symbol, lot.instrument_digest)
+            original_by_order[lot.acquisition_order_id][0] += lot.original_quantity
+            original_by_order[lot.acquisition_order_id][1] += lot.original_principal_aud
+            original_by_order[lot.acquisition_order_id][2] += lot.original_fees_aud
+            if fill_owners.setdefault(lot.acquisition_fill_id, lot.acquisition_order_id) != lot.acquisition_order_id:
+                issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+
         for receipt in receipts:
+            market = (receipt.venue, receipt.symbol, receipt.instrument_digest)
             for match in receipt.matches:
-                symbol = order_symbol.get(match.acquisition_order_id)
-                if symbol is None or symbol != receipt.symbol:
+                order_id = match.acquisition_order_id
+                order = held.get(order_id)
+                key = (order_id, match.acquisition_fill_id)
+                match_id = (receipt.disposal_id, match.disposal_fill_id, key)
+                if (order_id not in orders or order is None
+                        or (receipt.venue, receipt.symbol) != (order.venue, order.symbol)
+                        or lot_market.setdefault(key, market) != market
+                        or fill_owners.setdefault(match.acquisition_fill_id, order_id) != order_id
+                        or sell_owners.setdefault(match.disposal_fill_id, receipt.disposal_id) != receipt.disposal_id
+                        or match_id in distinct_matches):
                     issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
                     continue
-                if (match.acquisition_order_id,
-                        match.acquisition_fill_id) in remaining_lots:
-                    # The remaining lot carries the full original lot totals.
-                    continue
-                original_quantity[symbol] = (
-                    original_quantity.get(symbol, _ZERO) + match.quantity)
-                original_cost[symbol] = (
-                    original_cost.get(symbol, _ZERO)
-                    + match.allocated_principal_aud + match.allocated_fees_aud)
-        for symbol in set(snapshot_quantity) | set(original_quantity):
-            if (original_quantity.get(symbol, _ZERO) != snapshot_quantity.get(symbol, _ZERO)
-                    or original_cost.get(symbol, _ZERO) != snapshot_cost.get(symbol, _ZERO)):
+                distinct_matches.add(match_id)
+                allocated = (match.quantity, match.allocated_principal_aud, match.allocated_fees_aud)
+                for index, value in enumerate(allocated):
+                    matched_by_lot[key][index] += value
+                if key not in remaining_lots:
+                    # Exhausted lots have no remaining record; their allocated
+                    # totals reconstruct the original amounts.
+                    for index, value in enumerate(allocated):
+                        original_by_order[order_id][index] += value
+                elif remaining_lots[key].confirmed_at > receipt.terminal_at:
+                    issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+        if set(fill_owners).intersection(sell_owners):
+            issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+
+        for key, lot in remaining_lots.items():
+            quantity, principal, fees = matched_by_lot[key]
+            if (quantity + lot.remaining_quantity != lot.original_quantity
+                    or principal + lot.remaining_principal_aud != lot.original_principal_aud
+                    or fees + lot.remaining_fees_aud != lot.original_fees_aud):
+                issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+            # Cumulative floor at 1e-16 AUD: compute integer units rather than
+            # rounding a recurring decimal division. Original and allocated
+            # principal/fees must follow the same policy as the FIFO producer.
+            numerator = int(quantity * 10**8)
+            denominator = int(lot.original_quantity * 10**8)
+            if (int(principal * 10**16) != int(lot.original_principal_aud * 10**16) * numerator // denominator
+                    or int(fees * 10**16) != int(lot.original_fees_aud * 10**16) * numerator // denominator):
+                issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+        if set(original_by_order) != set(orders):
+            issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+        for order_id, position in orders.items():
+            row = held.get(order_id)
+            original_quantity, original_principal, _ = original_by_order[order_id]
+            if row is None or (original_quantity, original_principal) != (
+                    row.quantity, row.acquisition_principal_aud):
+                issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
+        for position in snapshot.positions:
+            totals = tuple(sum((original_by_order[identity][index]
+                                for identity in position.order_ids), _ZERO) for index in range(3))
+            if totals != (position.quantity, position.principal_cost_aud, position.paid_fees_aud):
                 issues.add(PortfolioReason.INCONSISTENT_EVIDENCE)
     hypothetical = HypotheticalDisposalProjection(
         len(receipts), len(lots), gross_total, fees_total,
@@ -676,7 +745,7 @@ def project_portfolio(snapshot: PaperRiskSnapshotEvidence, exposure: ExposureEvi
         checked)
     issues.update(exposure_issues)
     disposal_issues, hypothetical, disposal_digest = _check_disposal(
-        disposal, snapshot, expected_scope, expected_disposal_digest, checked)
+        disposal, snapshot, exposure, expected_scope, expected_disposal_digest, checked)
     issues.update(disposal_issues)
     if not issues and (snapshot_facts is None or exposure_facts is None
                        or hypothetical is None):
