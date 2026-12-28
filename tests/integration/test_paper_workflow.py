@@ -169,3 +169,24 @@ class PaperWorkflowTests(unittest.TestCase):
                 record_fixture_event(store, req, serialize_event_wire(*overflow))
             self.assertEqual(store.read_events(req.proposal.scope, req.order_id), ())
             self.assertEqual(self.balances("invalid-prefix"), (D("959"), D("41"), D("0"), 0))
+
+
+    def test_legacy_settlement_cannot_replace_committed_fill(self):
+        req = self.fixture("durable-conflict", 1005)
+        original = self.event(req, 1, FillEvent, "fill-1", D("2"), D("19"), D("0.5"))
+        changed = self.event(req, 1, FillEvent, "fill-1", D("2"), D("18"), D("0.5"))
+        changed_final = self.event(req, 2, FinalizeEvent, D("2"), D("0.5"), D("36.5"))
+        real_final = self.event(req, 2, FinalizeEvent, D("2"), D("0.5"), D("38.5"))
+        with self.connect() as conn:
+            store = PaperPostgresFixtureStore(conn)
+            reserve_fixture(store, req)
+            record_fixture_event(store, req, serialize_event_wire(*original))
+            with self.assertRaises(ValueError):
+                settle_fixture(store, req, (changed, changed_final))
+            with self.assertRaises(ValueError):
+                settle_fixture(store, req, (original, real_final))
+            self.assertEqual(self.balances("durable-conflict"), (D("959"), D("41"), D("0"), 0))
+            record_fixture_event(store, req, serialize_event_wire(*real_final))
+            result = settle_recorded_fixture(store, req)
+            self.assertEqual(result.receipt.spent_aud, D("38.5"))
+        self.assertEqual(self.balances("durable-conflict"), (D("961.5"), D("0"), D("38.5"), 1))
