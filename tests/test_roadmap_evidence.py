@@ -381,6 +381,23 @@ class RoadmapEvidenceTests(unittest.TestCase):
         with self.assertRaises(EvidenceError):
             validate_receipt(json.dumps(invalid).encode(), migration_bytes(12))
 
+    def test_reconciled_admission_backup_receipt(self):
+        receipt = json.loads((DOCS/"evidence/G17-PAPER-S08-20261228.json").read_text())
+        self.assertEqual(receipt["gate"], "G17")
+        self.assertIn("synthetic local paper quiescent", receipt["scope"])
+        self.assertEqual(receipt["result"], "pass")
+        self.assertEqual(receipt["rpo_lost_committed_transactions"], 0)
+        self.assertEqual(receipt["migration_sha256"], {name:sha256(raw).hexdigest() for name,raw in migration_bytes(12).items()})
+        self.assertEqual(len(receipt["snapshots"]),19)
+        self.assertEqual(receipt["snapshots"]["reconciled_admission_receipts"]["count"],1)
+        self.assertEqual(receipt["post_restore_reconciled_receipt_count"],2)
+        for key in ("historical_reconciled_replay_unchanged", "post_restore_reconciled_admission_exactly_once",
+                    "restored_admission_acl_separation", "restored_legacy_admission_fenced",
+                    "restored_reconciled_admission_fenced", "restored_recovery_scope_unresolved",
+                    "source_and_restore_stopped", "tampered_and_truncated_refused"):
+            self.assertIs(receipt[key], True)
+        self.assertGreater(receipt["rto_seconds"],receipt["gate_ready_seconds"])
+
     def test_current_concurrency_and_recovery_receipts(self):
         rerun = validate_receipt((DOCS/"evidence/G11-PAPER-S07-20261228.json").read_bytes(), migration_bytes(11))
         prior = validate_receipt(RECEIPT.read_bytes(), migration_bytes())
