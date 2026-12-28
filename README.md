@@ -32,12 +32,14 @@ cd ai-quant
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The test suite is local and deterministic. Do not add API keys or real market-order tests to this repository.
+The offline test suite is local and uses synthetic inputs. The isolated PostgreSQL integration tests run separately via `bash scripts/test_paper_postgres.sh` with the approved PostgreSQL 16 fixture. Do not add API keys or real market-order tests to this repository.
 
 ## Repository layout
 
 - `src/ai_quant/` — the initial Python domain and risk modules.
-- `tests/` — unit, financial-invariant and security regression tests.
+- `tests/` — unit, financial-invariant, security and PostgreSQL integration tests.
+- `database/migrations/` — initial paper-only reservation subledger.
+- `scripts/` — isolated database qualification harness.
 - `docs/` — architecture decisions, the roadmap and verified implementation status.
 - `.github/` — CI and contribution workflows.
 
