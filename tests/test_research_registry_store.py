@@ -21,6 +21,7 @@ from ai_quant.research_model_registry import (
 from ai_quant.research_registry_store import (
     RegistryEntry, RegistrySnapshot, RegistryStoreError, ResearchRegistryStore,
     _MAX_ENTRIES, _MAX_WIRE, _manifest_wire, _parse, _revocation_wire, _timestamp,
+    _entry_hash, _revocation_hash,
 )
 from tests.test_research_model_registry import material
 
@@ -330,7 +331,7 @@ class ResearchRegistryStoreTests(unittest.TestCase):
                         db.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
                                    (self.manifest.model_id, self.manifest.version, 1,
                                     self.manifest.sha256, timestamp_text(self.now), raw,
-                                    sha256(raw).hexdigest()))
+                                    _entry_hash(raw,self.now,1)))
                 with self.assertRaises(RegistryStoreError):
                     ResearchRegistryStore.open(directory)
         revocation_root = self.root / "revocation"
@@ -359,9 +360,11 @@ class ResearchRegistryStoreTests(unittest.TestCase):
                     path = store.database_path
                 db = sqlite3.connect(path)
                 try:
+                    trigger=db.execute("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='revocations_no_update'").fetchone()[0]
                     db.execute("DROP TRIGGER revocations_no_update")
                     db.execute("UPDATE revocations SET revocation_wire=?,wire_sha256=?",
-                               (bad, sha256(bad).hexdigest()))
+                               (bad, _revocation_hash(bad,1)))
+                    db.execute(trigger)
                     db.commit()
                 finally:
                     db.close()
@@ -447,7 +450,7 @@ class ResearchRegistryStoreTests(unittest.TestCase):
                         elif scenario == "app_id":
                             db.execute("PRAGMA application_id=0")
                         elif scenario == "version":
-                            db.execute("PRAGMA user_version=2")
+                            db.execute("PRAGMA user_version=3")
                         else:
                             db.execute("CREATE TRIGGER extra AFTER INSERT ON entries "
                                        "BEGIN SELECT 1; END")
@@ -551,7 +554,7 @@ class ResearchRegistryStoreTests(unittest.TestCase):
             raw = _manifest_wire(manifest)
             rows.append((manifest.model_id, manifest.version, index + 1,
                          manifest.sha256, timestamp_text(self.now), raw,
-                         sha256(raw).hexdigest()))
+                         _entry_hash(raw,self.now,index+1)))
         with sqlite3.connect(path) as db:
             db.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", rows)
         with ResearchRegistryStore.open(directory) as store:
@@ -566,7 +569,7 @@ class ResearchRegistryStoreTests(unittest.TestCase):
             db.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
                        (manifest.model_id, manifest.version, _MAX_ENTRIES + 1,
                         manifest.sha256, timestamp_text(self.now), raw,
-                        sha256(raw).hexdigest()))
+                        _entry_hash(raw,self.now,_MAX_ENTRIES+1)))
         with self.assertRaises(RegistryStoreError):
             ResearchRegistryStore.open(directory)
 
@@ -592,10 +595,10 @@ class ResearchRegistryStoreTests(unittest.TestCase):
             revocation_wire = _revocation_wire(record)
             entries.append((manifest.model_id, manifest.version, position,
                             manifest.sha256, registered_at, manifest_wire,
-                            sha256(manifest_wire).hexdigest()))
+                            _entry_hash(manifest_wire,self.now,position)))
             revocations.append((record.model_id, record.version, position,
                                 record.manifest_sha256, record.reason.value, revoked_at,
-                                revocation_wire, sha256(revocation_wire).hexdigest()))
+                                revocation_wire, _revocation_hash(revocation_wire,position)))
         with sqlite3.connect(path) as db:
             db.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", entries)
             db.executemany("INSERT INTO revocations VALUES(?,?,?,?,?,?,?,?)", revocations)
