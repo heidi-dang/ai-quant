@@ -24,7 +24,7 @@ RESEARCH = (
     "research_validation", "research_metrics", "source_lineage", "binance_archive",
     "tool_policy", "paper_orderbook", "research_jobs",
     "research_indicators", "research_regimes", "research_model_registry", "research_rate_budget",
-    "strategy_contract",
+    "strategy_contract", "research_depth_cost",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
