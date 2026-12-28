@@ -27,7 +27,8 @@ RESEARCH = (
     "strategy_contract", "research_depth_cost", "research_trial_control", "research_uncertainty",
     "paper_eligibility", "paper_degradation", "research_adapter_contract", "research_surveillance",
     "research_knowledge", "research_resource_budget", "research_schedule", "research_release_contract",
-    "research_mcp_fixture", "research_drift",
+    "research_mcp_fixture", "research_drift", "research_counterfactual", "research_optimizer",
+    "research_outcomes", "research_dossier", "research_independent_validation",
 )
 AUTHORITY = (
     "risk", "paper_candidate", "paper_lifecycle", "paper_postgres", "paper_workflow",
