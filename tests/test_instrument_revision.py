@@ -80,6 +80,14 @@ class InstrumentRevisionTests(unittest.TestCase):
                 self.assertFalse(result.research_compatible)
                 self.assertFalse(result.actionable)
 
+    def test_revision_expires_at_exact_deadline(self):
+        revision = self.revision()
+        before = self.check(revision, now=revision.valid_until - timedelta(microseconds=1))
+        self.assertTrue(before.research_compatible)
+        expired = self.check(revision, now=revision.valid_until)
+        self.assertIs(expired.reason, adapters.RevisionReason.STALE)
+        self.assertFalse(expired.research_compatible)
+
     def test_decision_binds_exact_request_and_refuses_inconsistent_success(self):
         revision = self.revision()
         first = self.check(revision)
