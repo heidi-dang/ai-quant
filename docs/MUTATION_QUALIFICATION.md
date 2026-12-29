@@ -68,3 +68,23 @@ All twelve reviewed mutations passed the intended-assertion checks again against
 ## Integrated Sprint 12 requalification
 
 The twelve curated mutations passed the intended-assertion checks against exact source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09`; the original source was unchanged. Private receipt SHA-256 `063e42bf8db774c3691a017882dc1deb8480f79fda50f5d4e7d69c7e11f12bc1`. The full mutation catalogue and invariant qualification remain open.
+
+## Serial instrument revision qualification
+
+Two additional curated regressions exercise the exact endpoint of the
+synthetic metadata validity interval and the use of the requested quantity
+rather than an allowed instrument bound. The unmodified tests pass. A
+mutant that accepts the exact expiry instant fails the expected stale
+revision assertion; a mutant that substitutes the maximum valid quantity
+for the requested off-lot quantity fails the expected invalid-lattice
+assertion. Both mutations run only in the harness's private committed
+source copy and neither adds any operational permission.
+
+All 14 curated mutations were detected at their intended assertions against
+candidate `627dfa909f732604896f2b54f0e5271723b2865b`.
+Original source and Git status remained unchanged. The private receipt SHA-256
+is `7da29a49884d41862a6cfbd65d4d8558650820f475831dcf4a2f6a9b117423fe`.
+The exact assertion requirement was retained; an earlier quantity mutant
+failed at the wrong assertion and was not counted. The replacement isolates
+the intended off-lot defect. This is not a global mutation score or full
+G20 acceptance.
