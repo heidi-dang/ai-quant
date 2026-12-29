@@ -2,6 +2,10 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import json
+import os
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic_ns, sleep
 import unittest
@@ -168,17 +172,50 @@ class WallSoakTests(unittest.TestCase):
             self.assertEqual(read_wall_soak(path,p,expected_checkpoint_sha256=first.checkpoint_sha256,
                                            allow_advance=True),second)
 
-    def test_real_bounded_elapsed_seconds_not_simulated_time(self):
+    def test_overrun_is_a_terminal_incident(self):
         p=plan(count=2,cadence=3)
-        with TemporaryDirectory() as directory:
-            path=Path(directory)
-            first=start_wall_soak(path,p,expected_plan_sha256=p.sha256)
-            self.assertFalse(first.failed)
-            due=first.samples[0].start.monotonic_ns+3_000_000_000
-            sleep(max(0,(due-monotonic_ns())/1_000_000_000))
-            second=observe_wall_soak(path,p,expected_checkpoint_sha256=first.checkpoint_sha256)
-            self.assertTrue(second.complete)
-            self.assertGreaterEqual(second.elapsed_ns,3_000_000_000)
-            self.assertLess(second.elapsed_ns,3_250_000_001)
-            self.assertFalse(second.actual_72h_qualified)
-            self.assertEqual(second.samples[1].workload_digest,WORKLOAD.digest)
+        with TemporaryDirectory() as directory, patch(
+                "ai_quant.research_wall_soak.run_soak_fixture",return_value=WORKLOAD):
+            with patch("ai_quant.research_wall_soak._clock",side_effect=(stamp(),stamp(5_000_000_000,4))):
+                receipt=start_wall_soak(Path(directory),p,expected_plan_sha256=p.sha256)
+            self.assertTrue(receipt.failed)
+            self.assertEqual(receipt.samples[0].incident,WallIncident.WORKLOAD_OVERRUN)
+            self.assertTrue(receipt.verify())
+
+    def test_real_bounded_elapsed_seconds_not_simulated_time(self):
+        # Python's branch tracer materially changes the workload's elapsed
+        # time. Execute the original three-second real-clock contract in an
+        # isolated interpreter, with the same pinned workload and no tracer.
+        source=Path(__file__).resolve().parents[1]/"src"
+        script=r"""
+import json,sys
+from datetime import datetime,timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic_ns,sleep
+sys.path.insert(0,sys.argv[1])
+from ai_quant.research_soak_fixture import SoakPlan
+from ai_quant.research_wall_soak import WallSoakPlan,start_wall_soak,observe_wall_soak
+work=SoakPlan(73,datetime(2026,1,1,tzinfo=timezone.utc))
+plan=WallSoakPlan(work,sys.argv[2],3,2,250)
+with TemporaryDirectory() as directory:
+    path=Path(directory)
+    first=start_wall_soak(path,plan,expected_plan_sha256=plan.sha256)
+    if first.failed:
+        raise RuntimeError("Initial real-clock fixture failed: "+first.samples[0].incident.value)
+    due=first.samples[0].start.monotonic_ns+3_000_000_000
+    sleep(max(0,(due-monotonic_ns())/1_000_000_000))
+    second=observe_wall_soak(path,plan,expected_checkpoint_sha256=first.checkpoint_sha256)
+    print(json.dumps({"complete":second.complete,"elapsed_ns":second.elapsed_ns,
+        "actual_72h_qualified":second.actual_72h_qualified,
+        "workload_digest":second.samples[-1].workload_digest}))
+"""
+        result=subprocess.run([sys.executable,"-I","-c",script,str(source),WORKLOAD.digest],
+            env={"PATH":os.defpath,"LC_ALL":"C"}, capture_output=True,text=True,timeout=20)
+        self.assertEqual(result.returncode,0,result.stderr)
+        receipt=json.loads(result.stdout)
+        self.assertTrue(receipt["complete"])
+        self.assertGreaterEqual(receipt["elapsed_ns"],3_000_000_000)
+        self.assertLess(receipt["elapsed_ns"],3_250_000_001)
+        self.assertFalse(receipt["actual_72h_qualified"])
+        self.assertEqual(receipt["workload_digest"],WORKLOAD.digest)
