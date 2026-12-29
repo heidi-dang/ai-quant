@@ -286,3 +286,25 @@ opt-ins, zero failures and errors. Compilation and diff checks passed.
 Financial source, migrations and runtime permissions did not change in
 this test-only slice. The previous instrument revision numeric coverage
 is retained for its measured scope; full G19 and G20 remain partial.
+
+## Serial development: loss-sequence discipline
+
+The synthetic paper breaker now evaluates a complete immutable sequence of
+reconciled closed-trade results against a configured consecutive-loss limit
+and cooldown. It uses the actual observation time, rejects duplicate
+identities or evidence, stale history, scope mismatches and invalid
+chronology. A gain or elapsed cooldown cannot clear an existing latch.
+An exact current policy/history review, after cooldown expiry, is required.
+The reviewed result binds the review digest and evaluation time. The separate
+protective reduction review remains available, with no actionable authority.
+
+Measured source/test candidate  passed 22 focused breaker methods,
+including seven new discipline methods. The full dual-driver run discovered
+1,296 methods: 1,176 passed, 120 separate opt-ins, zero failures or errors.
+Overall lines 18,847/19,110 (98.62%), critical branches 6,096/6,286 (96.98%);
+the numeric thresholds passed. Compilation and diff checks passed. No
+migration, credentials, market connection or executable trading route changed.
+
+PR32/WP77/G35 remain partial until independent historical evidence, actual
+authenticated review and deployed risk controls are qualified. This fixture
+does not authorize a trade or guarantee loss limits.

@@ -82,7 +82,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP74 | Risk sizing | Partial | Exact conservative lot sizing with tighter independent mandate/capital/correlation/fee/stop bounds; F41–45 synthetic tests; actual venue/derivative oracle pending. |
 | WP75 | Stops/exits | Partial | Synthetic long entry/stop constraints and hypothetical disposals; protective exit dispatch not qualified. |
 | WP76 | R/R and expectancy | Partial | Cost-adjusted baseline and conditional outcomes; real strategy expectancy/SR not qualified. |
-| WP77 | Drawdown and portfolio breakers | Partial | Exact cashflow-adjusted synthetic HWM, UTC session loss budgets, correlated risk and explicit review latch; F51–53 verified, full deployed controls pending. |
+| WP77 | Drawdown and portfolio breakers | Partial | Exact cashflow-adjusted HWM, UTC loss and correlation budgets, plus synthetic PR32 loss-sequence cooldown and exact review latch; deployed controls pending. |
 | WP78 | Futures/leverage | Pending | See master roadmap acceptance criteria. |
 | WP79 | Signal certification | Partial | Independent synthetic signal evidence reconstruction, policy, calibration, uncertainty, depth and contrary evidence; unresolved rules and venue identity mismatch remain non-actionable. |
 | WP80 | Professional benchmark suite | Partial | Seeded independent numerical tests; complete benchmark programme pending. |
@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Partial | Read-only synthetic market, administration and learning view projections; actual webapp and E2E authorization/UX qualification pending. |
 | G19 | Security/dependencies | Partial | Reproducible exact candidate inventory (286 files, five checked artifacts); complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,167 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.61% lines, 96.96% critical arcs; fourteen curated mutation checks, full catalogue pending. |
+| G20 | Test adequacy | Partial | 1,176 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.62% lines, 96.98% critical arcs; fourteen curated mutation checks, full catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
@@ -141,7 +141,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G32 | Professional rulebook | Partial | 40 typed rule receipts, exact scope/time binding and fail-closed aggregation; full rule qualification pending. |
 | G33 | Sizing and leverage | Partial | Exact synthetic conservative sizing and protective quantity tests; actual venue/derivative and full leverage qualification pending. |
 | G34 | Signal evidence | Partial | Synthetic signal evidence independently replays rule, strategy, calibration, uncertainty and depth; incompatible scope and unresolved applicable rules deny readiness; actual qualification pending. |
-| G35 | Loss and discipline | Partial | Exact synthetic F51–53 loss/drawdown and correlated exposure checks; additional stop/overtrade and authoritative deployment pending. |
+| G35 | Loss and discipline | Partial | Exact synthetic F51–53 loss/drawdown, correlated exposure and PR32 cooldown/review evidence; full stop/overtrade and authoritative deployment pending. |
 | G36 | Drift | Partial | Synthetic feature/outcome drift and scoped regime review with mature-label support, suspension and stale/insufficient abstention; actual requalification pending. |
 | G37 | Strategy/model lineage | Partial | Immutable synthetic strategy/model lineage, persisted model metadata and quarantine, exact source/artifact evidence pins; signed independent promotion pending. |
 | G38 | Upgrades/rollback | Partial | Verified forward migration and restart, synthetic staged compatibility/mixed-version records; actual rollback and deployment pending. |
