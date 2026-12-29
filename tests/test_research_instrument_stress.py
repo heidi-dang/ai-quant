@@ -198,8 +198,11 @@ class InstrumentStressTests(unittest.TestCase):
     def test_rehashed_receipt_cannot_change_derived_cash_or_reuse_source(self):
         meta, scenario = material()
         report = review(meta, scenario)
-        with self.assertRaises(ValueError):
+        before, equity = report.sha256, report.stressed_equity_aud
+        with self.assertRaisesRegex((TypeError, ValueError), "init=False"):
             replace(report, stressed_equity_aud=F(999))
+        self.assertEqual(report.sha256, before)
+        self.assertEqual(report.stressed_equity_aud, equity)
         with self.assertRaises(TypeError):
             replace(report, metadata=object())
         with self.assertRaises(InstrumentStressError):
