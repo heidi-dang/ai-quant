@@ -119,14 +119,14 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G10 | Invariants | Partial | Selected financial invariants and role tests, full I01–40 catalogue pending. |
 | G11 | Atomic concurrency | Accepted | Paper scope 8a0a5b1: 10,000 real PostgreSQL interleavings, 20,000 replays, no overspend/duplicates; [receipt](evidence/G11-PAPER-20261228.json). Latest reconciled-mode [receipt details](evidence/G11-PAPER-S10-20261228.json). |
 | G12 | Order reconciliation | Partial | Durable hypothetical lost-ack journal and restart, late-fill proof and scope fence; complete actual venue matrix pending. |
-| G13 | Isolation | Partial | Child-only socket guard, segregated private SQL roles and synthetic paper/demo scope tuple matrix; actual deployed isolation and credentials unqualified. |
+| G13 | Isolation | Partial | Actual child socket guard, 40 authority/storage imports and 33 private SQL denials, synthetic scope tuple matrix; deployed isolation and credentials unqualified. |
 | G14 | Human authorization | Partial | Immutable synthetic review plus existing signed grant/expiry/role boundaries; authenticated owner and complete matrix pending. |
 | G15 | Four-value mandate | Partial | Four values and caps; UI/protective exits pending. |
 | G16 | Dot/tunnel | Partial | Bounded in-process MCP-shaped protocol and three read-only operations with client handshake/list/denial/outage; actual Dot/tunnel authentication and deployment pending. |
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Partial | Offline static HTML and typed synthetic market, administration and learning projections; actual webapp browser E2E and deployment pending. |
-| G19 | Security/dependencies | Partial | Reproducible exact candidate inventory (286 files, five checked artifacts); complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,176 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.62% lines, 96.98% critical arcs; fourteen curated mutation checks, full catalogue pending. |
+| G19 | Security/dependencies | Partial | Reproducible exact candidate inventory (311 files, five checked artifacts); complete SBOM/license/security scan and signatures pending. |
+| G20 | Test adequacy | Partial | 1,332 passed in recovered dual-driver run (120 separate opt-ins); 98.69% lines, 97.17% critical arcs; fourteen curated mutation checks, full catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Partial | Accelerated 72 virtual hours and 4,680 synthetic invariant checks; no elapsed 72h or 30d continuous service qualification. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |

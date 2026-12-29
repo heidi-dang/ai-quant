@@ -323,3 +323,25 @@ The synthetic foundations now include an integrated offline demonstrator, model 
 - The fixed in-process protocol client performs real fixture initialization, catalog validation and three bounded read-only reads, including outage, denial, stale and malformed response rejection. The static HTML renderer binds independent market, paper administration and learning projection pins; meaningful stale/gap/rights labels, exact mandate and learner progress, escaped content and output limits are tested. Run the self-contained fictional workspace with `PYTHONPATH=src python3 -m ai_quant.research_demo_workspace > demo.html` and open the generated file locally. No server, network access, controls or external assets are needed. The local HTML parser and command execution are verified; an attempted isolated headless Firefox check could not launch because the installed Snap wrapper required unavailable capabilities. Actual browser E2E remains unqualified rather than bypassing confinement.
 
 All later data, account, deployment and release conditions remain explicit in the roadmap register. `LIVE_TRADING_ENABLED=false`; `RELEASE_QUALIFIED=false`.
+
+### Recovered integrated qualification
+
+Sprint 13 was reconciled with the subsequent serial development changes
+after the original development host reconnected. Exact source/test candidate
+`644404889c729fba745ed7cceabe61163f146460` passed the combined instrumented
+dual-driver suite: 1,452 discovered, 1,332 passed, 120 separate opt-ins,
+zero failures and errors. Overall line coverage was 21,999/22,292 (98.69%);
+critical branches 7,237/7,448 (97.17%). The numeric targets were met.
+The earlier interrupted run is not counted.
+
+Actual private isolation denied 40 authority/storage imports, three kernel
+socket families and 33 database privileges without changing financial
+records. Five SCRAM identities, 14 authentication denials and 27
+privilege/escalation denials were verified. The private backup/restore
+matched 25 relations, retained the unresolved commitment and fenced both
+admission modes; quiescent RPO zero and fixture RTO 1.666 seconds were
+observed. Fourteen curated mutations were detected at the intended
+assertions. The exact dependency inventory regenerated and all five
+requested artifact hashes verified. Actual provider rights, complete
+catalogue qualification and deployed release/financial authority remain
+unqualified.
