@@ -270,3 +270,19 @@ route changed.
 This adds synthetic evidence for F32 and I07/I31, not proof of authenticated
 venue metadata, live lifecycle behaviour, or approval dispatch fencing.
 Real-market connectivity and release qualification remain disabled.
+
+## Serial development: instrument mutation qualification
+
+The private exact-commit mutation harness detected all fourteen curated
+failures, including the two synthetic metadata revision defects described
+in [mutation qualification](MUTATION_QUALIFICATION.md). The intended
+assertions in unmodified tests passed; the original source remained
+unchanged. [Supply-chain inventory](SUPPLY_CHAIN_QUALIFICATION.md) regenerated
+for the exact candidate and independently verified all five requested
+artifact hashes.
+
+The full offline suite discovered 1,289 methods: 1,132 passed, 157 separate
+opt-ins, zero failures and errors. Compilation and diff checks passed.
+Financial source, migrations and runtime permissions did not change in
+this test-only slice. The previous instrument revision numeric coverage
+is retained for its measured scope; full G19 and G20 remain partial.

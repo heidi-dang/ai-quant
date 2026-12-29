@@ -25,7 +25,21 @@ class MutationQualificationTests(unittest.TestCase):
 
     def test_curated_matrix_has_unique_synthetic_targets_and_matching_tests(self):
         self.assertEqual(len({case.name for case in MATRIX}), len(MATRIX))
-        self.assertEqual(len(MATRIX), 12)
+        self.assertEqual(len(MATRIX), 14)
         self.assertEqual({case.module for case in MATRIX}, ALLOWED_MUTATIONS)
         for case in MATRIX:
             self.assertIn("/".join(case.regression.split(".")[:2]) + ".py", TEST_FILES)
+
+    def test_revision_mutations_cover_expiry_and_exact_quantity(self):
+        revisions = {case.name: case for case in MATRIX
+                     if case.module == "research_adapter_contract.py"}
+        self.assertEqual(set(revisions), {
+            "instrument-revision-expiry-boundary",
+            "instrument-revision-use-maximum-instead-of-request",
+        })
+        self.assertIn("tests/test_instrument_revision.py", TEST_FILES)
+        self.assertIn("tests/test_research_adapter_contract.py", TEST_FILES)
+        self.assertIn("test_revision_expires_at_exact_deadline",
+                      revisions["instrument-revision-expiry-boundary"].regression)
+        self.assertIn("test_f32_changed_lot_refuses_old_pin_and_never_rounds_quantity",
+                      revisions["instrument-revision-use-maximum-instead-of-request"].regression)

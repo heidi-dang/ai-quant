@@ -143,3 +143,13 @@ The source/test candidate `8960f065d4d06996b5aa28b4c2c0a009ed1dc48e` contains 25
 ## Integrated Sprint 12 candidate inventory
 
 The source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09` has 282 committed regular files, 55 static import roots and seven pinned components. Canonical regeneration and all five requested artifact hashes passed; the inventory SHA-256 was `18afdfdf74e7ca6afe1338b59da9054b7bfe52069fa885a28c2963a1d02557ea`. G19 remains partial: the inventory is not a vulnerability scan, full dependency closure or signed attestation.
+
+## Serial instrument revision test candidate
+
+The exact source/test candidate `627dfa909f732604896f2b54f0e5271723b2865b`
+contains 286 committed regular files, 55 static import roots and seven
+reviewed component entries. Independent canonical verification matched
+all five requested artifact hashes; the inventory SHA-256 is
+`1b8b1b1492b802a2f80842e08b9511fc386ddb883439f11534f520ff17495ebc`.
+No vulnerability scan, full dependency closure or signature verification
+is claimed. G19 remains partial.

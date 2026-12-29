@@ -80,6 +80,16 @@ MATRIX = (
         b"loss=max(ZERO,-realized + max(ZERO,-unrealized)) + extra + extra",
         "tests.test_paper_breakers.BreakerTests.test_incremental_open_risk_and_candidate_budget_not_counted_twice",
         'self.assertEqual(result.metrics.daily_deterioration_aud, D("20"))', "Decimal('20')"),
+    Mutation("instrument-revision-expiry-boundary", "research_adapter_contract.py",
+        b"elif now >= revision.valid_until:", b"elif now > revision.valid_until:",
+        "tests.test_instrument_revision.InstrumentRevisionTests.test_revision_expires_at_exact_deadline",
+        "self.assertIs(expired.reason, adapters.RevisionReason.STALE)", "RevisionReason.STALE"),
+    Mutation("instrument-revision-use-maximum-instead-of-request", "research_adapter_contract.py",
+        b"instrument.validate_price_quantity(price_aud, quantity)",
+        b"instrument.validate_price_quantity(price_aud, instrument.max_quantity)",
+        "tests.test_instrument_revision.InstrumentRevisionTests.test_f32_changed_lot_refuses_old_pin_and_never_rounds_quantity",
+        "self.assertIs(fresh_but_off_lot.reason, adapters.RevisionReason.INVALID_LATTICE)",
+        "RevisionReason.INVALID_LATTICE"),
 )
 
 # Only these synthetic test modules and their pure fixture helper are copied.
@@ -87,10 +97,12 @@ TEST_FILES = {"tests/__init__.py", "tests/test_research_baseline.py",
               "tests/test_research_depth_cost.py", "tests/test_research_indicators.py",
               "tests/test_research_metrics.py", "tests/test_paper_orderbook.py",
               "tests/test_research_uncertainty.py", "tests/test_research_trial_control.py",
-              "tests/test_research_validation.py", "tests/test_paper_breakers.py"}
+              "tests/test_research_validation.py", "tests/test_paper_breakers.py",
+              "tests/test_instrument_revision.py", "tests/test_research_adapter_contract.py"}
 ALLOWED_MUTATIONS = {"research_baseline.py", "research_depth_cost.py",
                      "research_indicators.py", "research_metrics.py",
-                     "research_uncertainty.py", "research_trial_control.py", "paper_breakers.py"}
+                     "research_uncertainty.py", "research_trial_control.py", "paper_breakers.py",
+                     "research_adapter_contract.py"}
 
 
 def digest(data):

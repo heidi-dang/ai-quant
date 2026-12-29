@@ -125,8 +125,8 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G16 | Dot/tunnel | Partial | In-process bounded synthetic MCP protocol and three read-only tools; private tunnel, actual Dot client and deployed authentication pending. |
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Partial | Read-only synthetic market, administration and learning view projections; actual webapp and E2E authorization/UX qualification pending. |
-| G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,167 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.61% lines, 96.96% critical arcs; prior twelve curated mutation checks, full catalogue pending. |
+| G19 | Security/dependencies | Partial | Reproducible exact candidate inventory (286 files, five checked artifacts); complete SBOM/license/security scan and signatures pending. |
+| G20 | Test adequacy | Partial | 1,167 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.61% lines, 96.96% critical arcs; fourteen curated mutation checks, full catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
