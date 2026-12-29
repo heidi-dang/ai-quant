@@ -35,11 +35,11 @@ class MutationQualificationTests(unittest.TestCase):
                      if case.module == "research_adapter_contract.py"}
         self.assertEqual(set(revisions), {
             "instrument-revision-expiry-boundary",
-            "instrument-revision-use-minimum-instead-of-request",
+            "instrument-revision-use-maximum-instead-of-request",
         })
         self.assertIn("tests/test_instrument_revision.py", TEST_FILES)
         self.assertIn("tests/test_research_adapter_contract.py", TEST_FILES)
         self.assertIn("test_revision_expires_at_exact_deadline",
                       revisions["instrument-revision-expiry-boundary"].regression)
         self.assertIn("test_f32_changed_lot_refuses_old_pin_and_never_rounds_quantity",
-                      revisions["instrument-revision-use-minimum-instead-of-request"].regression)
+                      revisions["instrument-revision-use-maximum-instead-of-request"].regression)
