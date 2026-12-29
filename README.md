@@ -22,6 +22,16 @@ The [V10.1 master roadmap](docs/MASTER_ROADMAP.md) defines the intended architec
 
 The proposed product integrates a locally authenticated web interface, independent research and risk services, and a narrowly scoped MCP research interface. Those components will be introduced only as their prerequisites are qualified.
 
+## Try the offline demonstrator
+
+Generate a self-contained HTML workspace with fictional market and learning evidence:
+
+```bash
+PYTHONPATH=src python3 -m ai_quant.research_demo_workspace > demo.html
+```
+
+Open `demo.html` locally in a browser. It shows a read-only market snapshot, a paused synthetic paper mandate, and independently pinned curriculum progress. It uses no network requests, exchange credentials or external assets, and contains no order or administrative controls. This is a demonstrator, not a deployed or real-market application.
+
 ## Run the development checks
 
 Python 3.12 or 3.13 is required for the initial foundation. No third-party Python packages or exchange accounts are needed.

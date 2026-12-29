@@ -88,3 +88,11 @@ The exact assertion requirement was retained; an earlier quantity mutant
 failed at the wrong assertion and was not counted. The replacement isolates
 the intended off-lot defect. This is not a global mutation score or full
 G20 acceptance.
+
+## Recovered Sprint 13 integration
+
+All 14 curated mutation checks passed against the exact source/test
+candidate `644404889c729fba745ed7cceabe61163f146460`; original source and
+Git status remained unchanged. Private receipt SHA-256
+`34a93c19d2773ab2e36e73a67c4273cd0e68b7b9bdb448cdfa9e126850a1c04d`.
+This is not full G20 qualification.

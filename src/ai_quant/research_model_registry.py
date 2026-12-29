@@ -180,7 +180,12 @@ def _allowed_rights(requests: tuple[RightsRequest, ...], current: tuple[RightsRe
 
 @dataclass(frozen=True, slots=True)
 class ModelManifest:
-    """Immutable scope, version and content pins for one research candidate."""
+    """Immutable research candidate pins.
+
+    Schema 1 preserves the legacy pre-split artifact precommitment.
+    Schema 2 records completed artifact creation after split qualification;
+    a fitting component must independently prove when bytes were produced.
+    """
 
     schema_version: int
     model_id: str
@@ -201,7 +206,7 @@ class ModelManifest:
     created_at: datetime
 
     def __post_init__(self) -> None:
-        if type(self.schema_version) is not int or self.schema_version != 1:
+        if type(self.schema_version) is not int or self.schema_version not in (1, 2):
             raise ValueError("Unsupported model manifest schema")
         _identity(self.model_id)
         _version(self.version)
@@ -224,7 +229,7 @@ class ModelManifest:
         body = {field.name: getattr(self, field.name) for field in fields(self)}
         body["scope"] = _scope_dict(self.scope)
         body["stream"] = _stream_dict(self.stream)
-        return canonical_hash({"kind": "synthetic-research-model-v1", "manifest": body})
+        return canonical_hash({"kind": f"synthetic-research-model-v{self.schema_version}", "manifest": body})
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,10 +266,15 @@ def _verify_lineage(manifest: ModelManifest, dataset: SyntheticDataset,
     if (type(dataset) is not SyntheticDataset or type(plan) is not ExperimentPlan
             or type(split) is not SplitReceipt):
         raise TypeError("Validated dataset, experiment and split evidence required")
+    chronology = (
+        plan.registered_at <= manifest.created_at < split.evaluated_at <= checked
+        if manifest.schema_version == 1 else
+        plan.registered_at < split.evaluated_at <= manifest.created_at <= checked
+    )
     if (manifest.stream != dataset.stream or manifest.dataset_sha256 != dataset.sha256
             or manifest.plan_sha256 != plan.sha256 or plan.dataset_sha256 != dataset.sha256
             or manifest.feature_schema_sha256 != feature_schema_digest(plan)
-            or not plan.registered_at <= manifest.created_at < split.evaluated_at <= checked):
+            or not chronology):
         raise ModelRegistryError("Model dataset, experiment or chronology mismatch")
     try:
         reproduced = qualify_experiment(dataset, plan, expected_plan_sha256=manifest.plan_sha256,

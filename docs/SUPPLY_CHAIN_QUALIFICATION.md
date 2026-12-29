@@ -153,3 +153,13 @@ all five requested artifact hashes; the inventory SHA-256 is
 `1b8b1b1492b802a2f80842e08b9511fc386ddb883439f11534f520ff17495ebc`.
 No vulnerability scan, full dependency closure or signature verification
 is claimed. G19 remains partial.
+
+## Recovered Sprint 13 integration
+
+Candidate `644404889c729fba745ed7cceabe61163f146460` contains 311 committed
+regular files, 57 static import roots and seven component entries. The
+canonical inventory matched independently and all five requested archive
+hashes verified. Private inventory SHA-256
+`09bd9979b5806394a231d2da468358cf600870469272efc15073baf3dd097d47`.
+Runtime closure, vulnerability scans and signature verification remain
+unqualified for G19.

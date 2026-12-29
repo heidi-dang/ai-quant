@@ -212,3 +212,13 @@ Exact source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09` extends t
 | Critical branches | 6,036 / 6,226 | 96.95% |
 
 Both numeric thresholds passed. The instrumented run found 1,280 methods, 1,160 passed, zero failures or errors, and 120 explicit skips. Harness exit 1 represents the separately executed opt-ins, not a test failure or numerical threshold failure. The offline/retained evidence run passed 1,125 methods; the unchanged 115 actual migration methods, 37 actual driver methods, and three G11 methods account for the remaining 155. Twelve reviewed mutations were killed at their intended assertions. Compile and diff checks passed. No source was excluded and G20 still requires the full independent invariant/mutation catalogue.
+
+## Recovered integrated Sprint 13
+
+Source/test candidate `644404889c729fba745ed7cceabe61163f146460` combines
+the recovered Sprint 13 source with the serial development changes.
+The pinned dual-driver run measured 21,999/22,292 source lines (98.69%),
+7,702/7,972 overall branch arcs and 7,237/7,448 critical arcs (97.17%).
+1,332 of 1,452 discovered methods passed; 120 separate opt-ins, no failures
+or errors. The raw gate remains nonzero until all opt-ins and the complete
+invariant/mutation catalogue qualify. No source exclusions were added.
