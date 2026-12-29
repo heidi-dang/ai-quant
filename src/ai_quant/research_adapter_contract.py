@@ -8,12 +8,13 @@ contract multiplier is a schema mismatch (F19), never an implicit value of one.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 import re
 
-from ai_quant.contracts import SpotInstrument
-from ai_quant.domain import exact_decimal, validate_decimal
+from ai_quant.contracts import SpotInstrument, canonical_hash
+from ai_quant.domain import exact_decimal, utc_time, validate_decimal
 
 
 _FIXTURE_VENUE = re.compile(r"fixture-[a-z0-9][a-z0-9-]{0,47}")
@@ -543,3 +544,144 @@ class NormalizedVenueAdapterContract:
             return OperationDecision(False, AdapterReason.UNKNOWN_INSTRUMENT, venue,
                                      operation, symbol)
         return OperationDecision(True, AdapterReason.SUPPORTED, venue, operation, symbol)
+
+
+class RevisionReason(Enum):
+    CURRENT = "current-fixture"
+    PIN_MISMATCH = "pin-mismatch"
+    SCOPE_MISMATCH = "scope-mismatch"
+    FUTURE = "future"
+    STALE = "stale"
+    CHANGED = "revision-changed"
+    INVALID_LATTICE = "invalid-lattice"
+
+
+def _revision_digest(value: object) -> None:
+    if type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise ValueError("Exact metadata evidence digest required")
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureInstrumentRevision:
+    """Short-lived immutable observation of synthetic spot metadata."""
+
+    version: int
+    instrument: NormalizedSpotInstrument
+    observed_at: datetime
+    valid_until: datetime
+    evidence_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self.version) is not int or not 1 <= self.version <= 2**63 - 1:
+            raise ValueError("Bounded instrument revision required")
+        if type(self.instrument) is not NormalizedSpotInstrument:
+            raise TypeError("Normalized fixture instrument required")
+        observed = utc_time(self.observed_at)
+        expiry = utc_time(self.valid_until)
+        if not timedelta(0) < expiry - observed <= timedelta(seconds=60):
+            raise ValueError("Fixture metadata requires a bounded freshness window")
+        object.__setattr__(self, "observed_at", observed)
+        object.__setattr__(self, "valid_until", expiry)
+        _revision_digest(self.evidence_sha256)
+
+    @property
+    def sha256(self) -> str:
+        return canonical_hash({
+            "kind": "synthetic-instrument-revision",
+            "schema_version": 1,
+            "version": self.version,
+            "instrument": self.instrument.to_wire(),
+            "observed_at": self.observed_at,
+            "valid_until": self.valid_until,
+            "evidence_sha256": self.evidence_sha256,
+        })
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureRevisionDecision:
+    reason: RevisionReason
+    revision_sha256: str
+    proposal_revision_sha256: str
+    expected_current_sha256: str
+    request_sha256: str | None
+
+    def __post_init__(self) -> None:
+        if type(self.reason) is not RevisionReason:
+            raise TypeError("Typed revision reason required")
+        _revision_digest(self.revision_sha256)
+        _revision_digest(self.proposal_revision_sha256)
+        _revision_digest(self.expected_current_sha256)
+        if self.request_sha256 is not None:
+            _revision_digest(self.request_sha256)
+        if (self.reason is RevisionReason.CURRENT
+                and (self.request_sha256 is None
+                     or self.revision_sha256 != self.expected_current_sha256
+                     or self.revision_sha256 != self.proposal_revision_sha256)):
+            raise ValueError("Compatible revision decision requires exact request and pins")
+
+    @property
+    def research_compatible(self) -> bool:
+        return self.reason is RevisionReason.CURRENT
+
+    @property
+    def actionable(self) -> bool:
+        return False
+
+
+def check_instrument_revision(
+    revision: FixtureInstrumentRevision, *,
+    expected_current_digest: str, proposal_revision_digest: str,
+    venue: str, symbol: str, price_aud: Decimal, quantity: Decimal,
+    now: datetime,
+) -> FixtureRevisionDecision:
+    """Recheck an unchanged, independently pinned synthetic metadata proposal.
+
+    The caller supplies the independent current observation pin. This fixture
+    cannot authenticate venue metadata, provide approval or authorize an order.
+    A material revision always requires fresh research evidence, even if a
+    previously proposed quantity remains on the new lattice.
+    """
+    if type(revision) is not FixtureInstrumentRevision:
+        raise TypeError("Typed instrument revision required")
+    _revision_digest(expected_current_digest)
+    _revision_digest(proposal_revision_digest)
+    now = utc_time(now)
+    current = revision.sha256
+    instrument = revision.instrument
+    request_digest = None
+    scope_matches = (type(venue) is str and type(symbol) is str
+                     and venue == instrument.venue and symbol == instrument.symbol)
+    if scope_matches:
+        try:
+            validate_decimal(price_aud, positive=True)
+            validate_decimal(quantity, positive=True)
+        except (TypeError, ValueError):
+            pass
+        else:
+            request_digest = canonical_hash({
+                "kind": "synthetic-instrument-revision-request",
+                "schema_version": 1,
+                "venue": venue, "symbol": symbol, "price_aud": price_aud,
+                "quantity": quantity, "checked_at": now,
+                "expected_current_sha256": expected_current_digest,
+                "proposal_revision_sha256": proposal_revision_digest,
+            })
+    if current != expected_current_digest:
+        reason = RevisionReason.PIN_MISMATCH
+    elif not scope_matches:
+        reason = RevisionReason.SCOPE_MISMATCH
+    elif now < revision.observed_at:
+        reason = RevisionReason.FUTURE
+    elif now >= revision.valid_until:
+        reason = RevisionReason.STALE
+    elif current != proposal_revision_digest:
+        reason = RevisionReason.CHANGED
+    else:
+        try:
+            instrument.validate_price_quantity(price_aud, quantity)
+        except (TypeError, ValueError):
+            reason = RevisionReason.INVALID_LATTICE
+        else:
+            reason = RevisionReason.CURRENT
+    return FixtureRevisionDecision(reason, current, proposal_revision_digest,
+                                   expected_current_digest, request_digest)
