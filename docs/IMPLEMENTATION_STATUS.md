@@ -211,3 +211,34 @@ The adaptive research and interface phase adds thirteen isolated synthetic contr
 The final local source/test candidate `36024abb4d14967cadd0fe1de4705c51bf29fc09` passed the entire offline and retained-evidence suite with 1,125 successful methods, 155 separate opt-ins, and no failures or errors. The isolated package refused 35 excluded imports and 33 SQL privilege probes without changing financial records. Twelve curated mutations passed their intended-assertion tests and all five locked artifact hashes verified. No migration or external trading path changed. Across the separate unchanged SQL migration and G11 fixtures and actual dual-driver tests, **1,280 distinct test methods** were verified. Instrumented Python coverage was 98.61% overall lines and 96.95% critical branch arcs, with 1,160 successful methods, zero failures/errors and 120 explicitly separate opt-ins. Full invariant and release qualification remain partial.
 
 No new overall release gate is accepted solely from these foundations. Actual market data access, production deployments, authenticated review, extended real-time soak and funded execution are outside this scope. `LIVE_TRADING_ENABLED=false`; `RELEASE_QUALIFIED=false`.
+
+## Serial development: resource containment
+
+Development moved to a resource-constrained Linux host and now runs
+sequentially. The published Sprint 12 baseline was independently
+requalified: 1,123 offline methods and all 115 PostgreSQL migration methods
+passed; the hash-locked dual-driver coverage run passed 1,160 methods with
+120 separately exercised or opt-in skips, zero failures and errors,
+98.61% overall line coverage and 96.95% critical branch coverage. The
+independent isolation fixture denied 35 mutation imports, 33 SQL privileges
+and three socket families. SCRAM verified five distinct identities, 14
+authentication denials and 27 privilege/escalation denials. The private
+backup/restore fixture matched 25 relations and retained the outstanding
+commitment; measured quiescent recovery was 7.326 seconds with no lost
+committed transactions. These are local synthetic results, not production
+qualification. The unchanged prior G11 evidence remains scoped to its
+measured original source and host.
+
+The new [resource containment fixture](RESOURCE_CONTAINMENT_QUALIFICATION.md)
+runs four fixed inert subprocess cases sequentially under actual Linux
+address-space and CPU limits and a bounded wall timeout. All four children
+started under the limits and were reaped; all 82 independent parent
+arithmetic checks matched. The new two-method regression failed before the
+fixture was implemented and passed afterward. Full offline discovery
+executed 1,282 methods: 1,125 passed, 157 separate opt-ins, no failures or
+errors. Compilation and diff integrity passed. No financial code, database
+migrations, data rights, credentials or external routes changed.
+
+WP69 and G29 remain partial until sustained actual critical-worker load,
+deployed resource enforcement and full F35/F76/F77 qualification. Live
+trading and release qualification remain disabled.

@@ -74,7 +74,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP66 | Capability-specific degradation | Partial | Exact scope degraded synthetic capabilities; qualified reduction review separated from entries, unknown protection never cancels; deployed outage and venue matrix pending. |
 | WP67 | Autonomous research lifecycle | Partial | Bounded synthetic fixture computation and verified artifact bytes, durable SQLite logical receipt/fences; actual deployed worker and 24-hour continuity pending. |
 | WP68 | MCP authority registry | Partial | All 48 typed nonfinancial capability names and 480-case offline role/environment matrix; actual MCP authentication and isolation pending. |
-| WP69 | Workload isolation | Partial | Bounded synthetic resource admission, priority reserves and exact replay; actual OS/process quotas and peak-load isolation pending. |
+| WP69 | Workload isolation | Partial | Bounded synthetic admission and exact replay, plus fixed local child CPU/address-space/wall-limit fixture; actual critical-worker load and deployed quotas pending. |
 | WP70 | Advanced fault injection | Partial | Independent synthetic adversarial and fault fixtures; full F25–40 catalogue pending. |
 | WP71 | Drift and probability requalification | Partial | Immutable synthetic drift thresholds, mature-only outcomes and calibration evidence, abstention/suspension on stale or revoked evidence; actual drift distributions/retraining pending. |
 | WP72 | Staged release/recovery | Partial | Synthetic staged release compatibility and rollback evidence pins, mixed-version failure guards; actual deployment/rollback qualification pending. |
@@ -135,7 +135,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G26 | Degradation | Partial | Synthetic per-scope degradation, unknown protective-state denial and reduction review separation; actual venue and complete outage matrix pending. |
 | G27 | Research continuity | Partial | Actual deterministic fixture computations and durable logical receipts, restart/fence/replay checks; deployed worker and 24-hour outage qualification pending. |
 | G28 | Authority | Partial | Offline 48-tool authority matrix, actual database restrictions and three typed in-process fixture tools; deployed transport/authentication pending. |
-| G29 | Resource containment | Partial | Synthetic resource admission, quotas and priority reserve/replay checks; actual workload isolation and latency qualification pending. |
+| G29 | Resource containment | Partial | Synthetic admission and priority reserve/replay; actual fixed child resource-limit checks, parent arithmetic continuity; deployed resource and critical-worker latency qualification pending. |
 | G30 | Fault containment | Partial | Rollback and negative fixtures; full F25–40 and fault containment pending. |
 | G31 | Security boundaries | Partial | Private role authentication and security tests; full threat coverage pending. |
 | G32 | Professional rulebook | Partial | 40 typed rule receipts, exact scope/time binding and fail-closed aggregation; full rule qualification pending. |

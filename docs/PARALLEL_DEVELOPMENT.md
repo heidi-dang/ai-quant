@@ -2,6 +2,12 @@
 
 The goal is to develop the 96-work-package roadmap as quickly as the dependencies and qualification gates allow. Parallel implementation is useful when interfaces are stable and ownership is clear. It is not a reason to relax financial, security or release requirements.
 
+## Current execution mode
+
+Development currently runs sequentially through the designated local MCP on a resource-constrained host. Each of the tracks below is a workstream, not a separate agent. Run one substantial test or implementation workload at a time; keep the main checkout available for integration and avoid concurrent database fixtures, package downloads or long-running builds. Resume from recorded source and task receipts before starting a new job.
+
+The parallel model below remains a reference for a future explicitly authorized change of execution mode. It does not grant permission to launch agents.
+
 ## Working model
 
 One integration lead maintains the sprint baseline, shared interfaces, acceptance evidence and protected main branch. Six specialist tracks can run independently in isolated branches and worktrees. The integration lead uses direct MCP execution and may launch authorized local OpenCode sessions through the MCP terminal for public source and synthetic fixtures. Keep sessions and worktrees separate; do not use Codex or ChatGPT Work agents, external private data, or unapproved models or spending. Each track owns a limited set of files and delivers reviewed source and reproducible tests. The lead merges their changes into an integration branch, runs the full suite, reconciles interfaces and reviews the combined result before opening a pull request.
