@@ -96,3 +96,11 @@ candidate `644404889c729fba745ed7cceabe61163f146460`; original source and
 Git status remained unchanged. Private receipt SHA-256
 `34a93c19d2773ab2e36e73a67c4273cd0e68b7b9bdb448cdfa9e126850a1c04d`.
 This is not full G20 qualification.
+
+## Recovered Sprint 14 integration
+
+All 14 reviewed mutations passed the intended-assertion checks against
+candidate `8d4ad54be8593aa7b85a2f65bad3d5dd7f76bc28`; original source and
+Git status remained unchanged. Private receipt SHA-256
+`03f1eb31a73724a586c1e0882fb3623139e817b649fd859efb2eaf632a429796`.
+The complete mutation catalogue remains unqualified.
