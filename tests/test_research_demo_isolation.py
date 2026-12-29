@@ -221,8 +221,11 @@ class DemoIsolationTests(unittest.TestCase):
         wrong_pin=assess(p,o,expected_manifest_digest="0"*64)
         self.assertNotEqual(matched.digest,wrong_pin.digest)
         self.assertNotEqual(denied_false.digest,replace(denied_false,reasons=()).digest)
-        with self.assertRaises(ValueError):
+        before=matched.digest
+        with self.assertRaisesRegex((TypeError,ValueError), "init=False"):
             replace(matched,submit_authorized=True)
+        self.assertFalse(matched.submit_authorized)
+        self.assertEqual(matched.digest,before)
 
     def test_detached_receipt_pin_mismatch_cannot_report_fixture_match(self):
         p=manifest(); o=observed(p)
