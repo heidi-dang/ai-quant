@@ -43,6 +43,8 @@ AUTHORITY = (
     "research_job_store", "research_worker_fixture", "paper_breakers", "paper_review_record",
     "paper_opportunity_report", "paper_portfolio_report", "research_registry_store", "paper_stress",
     "paper_protection", "paper_cashflow_journal", "research_dataset_store", "paper_risk_sizing", "paper_admin_view", "paper_signal_review", "research_simulator_parity", "research_shadow_review", "research_static_view", "research_soak_fixture", "research_demo_workspace",
+    "research_local_view_server", "research_local_mcp_transport", "research_dataset_ingress",
+    "research_wall_soak", "research_release_evidence",
 )
 STANDARD = {
     "bisect", "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "hashlib", "hmac", "json",
