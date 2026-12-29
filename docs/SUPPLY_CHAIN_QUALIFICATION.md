@@ -163,3 +163,19 @@ hashes verified. Private inventory SHA-256
 `09bd9979b5806394a231d2da468358cf600870469272efc15073baf3dd097d47`.
 Runtime closure, vulnerability scans and signature verification remain
 unqualified for G19.
+
+## Recovered Sprint 14 inventory and SPDX candidate
+
+Exact candidate `8d4ad54be8593aa7b85a2f65bad3d5dd7f76bc28` contains 323
+committed regular files, 58 static import roots and seven reviewed
+component entries. Independent canonical verification and all five
+requested archive hashes passed. Inventory SHA-256
+`135a934312537cd7bf9c2a58b811faf51f51c8569ac0beb5069ddf7903598ff1`.
+
+The independently reproduced SPDX 2.3 JSON candidate contains eight
+packages (project plus seven components), 323 file entries and 332
+relationships. Candidate SHA-256
+`5a91ac86c8948e3a3b8467ea23e49a252966493139a2a47c08169b377353ba7f`.
+External SPDX schema validation was not run. Unknown licence claims remain
+NOASSERTION; vulnerability scanning, runtime closure and signatures
+are still required before G19 acceptance.

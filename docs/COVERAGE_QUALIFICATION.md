@@ -222,3 +222,14 @@ The pinned dual-driver run measured 21,999/22,292 source lines (98.69%),
 1,332 of 1,452 discovered methods passed; 120 separate opt-ins, no failures
 or errors. The raw gate remains nonzero until all opt-ins and the complete
 invariant/mutation catalogue qualify. No source exclusions were added.
+
+## Recovered Sprint 14 integration
+
+Exact source/test candidate `8d4ad54be8593aa7b85a2f65bad3d5dd7f76bc28`
+passed 1,373 of 1,493 discovered methods (120 separate opt-ins), no
+failures/errors. Overall lines 22,954/23,316 (98.45%), all branch arcs
+7,969/8,292, critical arcs 7,504/7,768 (96.60%). The five new boundary
+modules are included in the critical inventory. The unchanged real-clock
+integration runs in an untraced child to preserve its exact physical
+cadence; eight focused traced methods, including overrun rejection,
+passed. No source coverage exclusions were added. G20 remains partial.

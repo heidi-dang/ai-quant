@@ -345,3 +345,58 @@ assertions. The exact dependency inventory regenerated and all five
 requested artifact hashes verified. Actual provider rights, complete
 catalogue qualification and deployed release/financial authority remain
 unqualified.
+
+## Recovered Sprint 14
+
+The saved work was reconciled after the host interruption. The unsigned
+release-evidence source file lost during the interrupted write was rebuilt
+from retained tests, then independently strengthened. Six integrated
+slices now provide:
+
+- A bounded read-only loopback HTTP view, and a separate fixed MCP-shaped
+  HTTP fixture with actual loopback session initialization, catalog and
+  three read operations. Invalid method, host, scope, framing and deadline
+  are rejected. These listeners are ephemeral, are never publicly
+  exposed and do not establish real Dot/tunnel authentication.
+- Immutable synthetic dataset ingress binds exact source-rights assertions,
+  partition bytes, chronological replay and private storage. Denied or
+  revoked access is quarantined before publication or read; actual
+  provider rights remain unqualified.
+- Seconds-scale wall-clock soak observations bind monotonic time, boot
+  identity, UTC chronology and the independently pinned accelerated
+  workload. Exceptions latch a terminal incident; failed replacement
+  preserves earlier evidence, and a retained first append can be
+  recovered with its independent plan pin. Symlink, hardlink, permissions
+  and noncanonical checkpoint tests deny invalid evidence. Neither
+  isolated elapsed samples nor 72 virtual hours establish a continuous
+  72-hour or 30-day service soak.
+- An unsigned synthetic release bundle verifies the exact root Git object
+  bytes, master-roadmap digest, independent artifact pins, duplicate
+  payload refusal, chronology, and the exact 48-gate matrix. This is
+  content verification, not recursive object closure, signatures,
+  authenticated eligibility or release authority.
+- The canonical SPDX 2.3 candidate export independently reconstructs
+  source/dependency records and hashes without fetching external data.
+  Formal external schema validation, security scanning, licence closure
+  and signing are still unqualified.
+
+The first full traced test run correctly reported a workload overrun:
+independent tracing measured the same pinned workload at 13.1804 seconds,
+which exceeded its three-second observation cadence. The actual-clock
+integration test now executes the unchanged three-second cadence in an
+isolated, untraced interpreter and a separate regression checks overrun
+latching. Both the eight traced focused methods and the real-clock
+subprocess passed. No application limit or verification logic was relaxed.
+
+Exact measured source/test candidate `8d4ad54be8593aa7b85a2f65bad3d5dd7f76bc28`
+discovered 1,493 instrumented methods, 1,373 passed, 120 separate opt-ins,
+zero failures/errors. Overall lines 22,954/23,316 (98.45%); critical branch
+arcs 7,504/7,768 (96.60%). The numeric thresholds passed. Actual isolation
+denied 45 authority/storage imports, three kernel socket families and
+33 SQL privileges with financial records unchanged. All 14 curated
+mutations passed the intended-assertion checks; the canonical inventory
+and SPDX candidate regenerated and five artifact hashes verified.
+
+Production integration, real-market data rights, authenticated release
+authority and lengthy continuous soak remain unqualified. Live trading
+and release qualification remain disabled.

@@ -21,7 +21,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP13 | WS recovery | Partial | Synthetic order-book snapshot/delta, sequence, epoch and stale/gap recovery verified; real venue transport pending. |
 | WP14 | Shared rate limits | Partial | Synthetic weighted venue/account/IP budgets, reserved capacity and cooldown; actual provider and durable coordination pending. |
 | WP15 | Adaptive surveillance | Partial | Bounded synthetic coarse/focused surveillance and workload shedding; live source scheduling and resource qualification pending. |
-| WP16 | Historical storage | Partial | Actual isolated synthetic partition publication, checksum/availability/lineage and quarantine checks; licensed durable production storage/retention pending. |
+| WP16 | Historical storage | Partial | Actual private synthetic partition ingress, exact source-rights/payload/lineage replay and irreversible quarantine; licensed durable production storage pending. |
 | WP17 | Indicators | Partial | Exact causal synthetic SMA/EMA/range/volume and horizon oracle; verified actual data pending. |
 | WP18 | Regimes | Partial | Deterministic synthetic regime classification and disjoint chronological stability fixture; real OOS stability pending. |
 | WP19 | Liquidity/costs | Partial | Exact fresh synthetic book-depth cost estimate with fees, slippage, partial/no fill; actual venue/funding/FX not qualified. |
@@ -54,22 +54,22 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP46 | Protective orders | Partial | Typed synthetic protective coverage and review decisions, no reversal or automatic cancel; actual venue reduce semantics and execution qualification pending. |
 | WP47 | Emergency/recovery | Partial | Latest private restore preserves both admission paths and unresolved journal; production supervision, safe exits and escalation pending. |
 | WP48 | Live readiness | Conditional | Real readiness independently gated; no live activation authorized. |
-| WP49 | Private MCP | Partial | Bounded in-process synthetic JSON-RPC initialization/list/read-only tools; no transport, deployed private tunnel or real client/authentication qualification. |
-| WP50 | Dot interoperability | Partial | Bounded in-process client verifies three fixed read methods, initialization/catalog, denial/outage/stale and malformed responses; actual Dot/tunnel compatibility pending. |
+| WP49 | Private MCP | Partial | Fixed ephemeral loopback MCP-shaped HTTP transport, initialization/list/read-only tools and strict framing; deployed private tunnel and authentication pending. |
+| WP50 | Dot interoperability | Partial | Actual local loopback client/three fixed reads, initialization/catalog, denial/outage/stale and malformed responses; actual Dot/tunnel compatibility pending. |
 | WP51 | AI security | Partial | Strict bounded typed request parsing, scope checks, source text treated as evidence; full deployed tool threat and prompt-injection qualification pending. |
 | WP52 | Opportunity reports | Partial | Immutable synthetic non-actionable opportunity receipt across rule, strategy, uncertainty and depth pins with explicit contrarian risks; actual opportunity certification pending. |
 | WP53 | Approval centre | Partial | Immutable synthetic review record, expiry, revoke and exact one-use transition; no authenticated owner or actual approval authority. |
-| WP54 | Market terminal | Partial | Bounded synthetic UTC market-view projection, missing/gap/stale evidence; actual chart UI, licensed data and venue qualification pending. |
+| WP54 | Market terminal | Partial | Typed synthetic UTC market projection and actual ephemeral loopback read-only HTML; browser E2E, licensed data and deployed UI pending. |
 | WP55 | Portfolio/performance | Partial | Exact synthetic current portfolio and segregated hypothetical disposal/P&L projection, digest and FIFO reconciliation; deployed UI and actual account history pending. |
 | WP56 | Autonomous admin | Partial | Read-only synthetic administration view with exactly four mandate values and review/degradation state; actual authenticated administration pending. |
 | WP57 | Security isolation | Partial | Private SCRAM, narrow role and socket-denial fixtures; complete production isolation pending. |
 | WP58 | Concurrency | Partial | Transaction locking and concurrency qualification; complete employee/service fencing pending. |
 | WP59 | Execution faults | Partial | Synthetic invalid prefix, duplicates, late expiry and rollback; full execution fault catalogue pending. |
 | WP60 | Backup/recovery | Partial | Private logical backup/restore and recovery gate verified; encrypted versioned production backups pending. |
-| WP61 | Supply chain | Partial | Reproducible committed source/dependency inventory, exact seven component pins and five artifact hashes; vulnerability scan, signatures and full closure pending. |
+| WP61 | Supply chain | Partial | Exact source inventory and reproducible SPDX 2.3 candidate; external schema validation, vulnerability scan, signatures and full closure pending. |
 | WP62 | Host performance | Partial | Actual host 600 validated synthetic indicator/depth/rate/journal latency samples; end-to-end ingress/risk/MCP and load qualification pending. |
-| WP63 | Soak | Partial | Accelerated 72-virtual-hour synthetic soak, 72 scenarios and 4,680 invariant checks; actual continuous 72-hour and 30-day soak pending. |
-| WP64 | Release evidence | Partial | Per-sprint reproducible evidence; signed full release bundle pending. |
+| WP63 | Soak | Partial | Accelerated 72-virtual-hour invariant fixture and actual seconds-scale persisted samples, overrun/clock/restart evidence; continuous 72h/30d pending. |
+| WP64 | Release evidence | Partial | Unsigned exact-source 48-gate matrix and independently pinned artifact metadata/bytes; external signing, recursive closure and full release evidence pending. |
 | WP65 | Advanced capital/collateral/liabilities | Partial | Exact synthetic cashflow liabilities and conservative collateral/haircut stress; real FX/collateral/margin rules pending. |
 | WP66 | Capability-specific degradation | Partial | Exact scope degraded synthetic capabilities; qualified reduction review separated from entries, unknown protection never cancels; deployed outage and venue matrix pending. |
 | WP67 | Autonomous research lifecycle | Partial | Bounded synthetic fixture computation and verified artifact bytes, durable SQLite logical receipt/fences; actual deployed worker and 24-hour continuity pending. |
@@ -119,22 +119,22 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G10 | Invariants | Partial | Selected financial invariants and role tests, full I01–40 catalogue pending. |
 | G11 | Atomic concurrency | Accepted | Paper scope 8a0a5b1: 10,000 real PostgreSQL interleavings, 20,000 replays, no overspend/duplicates; [receipt](evidence/G11-PAPER-20261228.json). Latest reconciled-mode [receipt details](evidence/G11-PAPER-S10-20261228.json). |
 | G12 | Order reconciliation | Partial | Durable hypothetical lost-ack journal and restart, late-fill proof and scope fence; complete actual venue matrix pending. |
-| G13 | Isolation | Partial | Actual child socket guard, 40 authority/storage imports and 33 private SQL denials, synthetic scope tuple matrix; deployed isolation and credentials unqualified. |
+| G13 | Isolation | Partial | Actual child socket guard, 45 authority/storage imports and 33 private SQL denials, synthetic scope tuple matrix; deployed isolation and credentials unqualified. |
 | G14 | Human authorization | Partial | Immutable synthetic review plus existing signed grant/expiry/role boundaries; authenticated owner and complete matrix pending. |
 | G15 | Four-value mandate | Partial | Four values and caps; UI/protective exits pending. |
-| G16 | Dot/tunnel | Partial | Bounded in-process MCP-shaped protocol and three read-only operations with client handshake/list/denial/outage; actual Dot/tunnel authentication and deployment pending. |
+| G16 | Dot/tunnel | Partial | Actual ephemeral loopback MCP-shaped three-read transport, client initialization/catalog/denial/framing; actual Dot/tunnel authentication pending. |
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
-| G18 | Webapp | Partial | Offline static HTML and typed synthetic market, administration and learning projections; actual webapp browser E2E and deployment pending. |
-| G19 | Security/dependencies | Partial | Reproducible exact candidate inventory (311 files, five checked artifacts); complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,332 passed in recovered dual-driver run (120 separate opt-ins); 98.69% lines, 97.17% critical arcs; fourteen curated mutation checks, full catalogue pending. |
+| G18 | Webapp | Partial | Static HTML served over actual ephemeral loopback, typed read-only synthetic projections; browser E2E and deployment pending. |
+| G19 | Security/dependencies | Partial | Reproducible exact inventory (323 files, five checked archives) and SPDX 2.3 candidate; external schema, licence/security scan and signatures pending. |
+| G20 | Test adequacy | Partial | 1,373 passed in latest dual-driver run (120 separate opt-ins); 98.45% lines, 96.60% critical arcs; fourteen curated mutation checks, full catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
-| G22 | Soak | Partial | Accelerated 72 virtual hours and 4,680 synthetic invariant checks; no elapsed 72h or 30d continuous service qualification. |
+| G22 | Soak | Partial | Accelerated 72 virtual hours, 4,680 invariant checks and actual seconds-scale persisted samples with clock/overrun incidents; continuous 72h/30d pending. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |
 | G24 | Live readiness | Conditional | Independent legal/provider/account and security qualification; no funded action authorized. |
 | G25 | Advanced accounting/portfolio | Partial | Exact synthetic cost/liability, stress/haircut and invented collateral/maintenance fixtures; actual venues, derivatives and full scope oracle unqualified. |
 | G26 | Degradation | Partial | Synthetic per-scope degradation, unknown protective-state denial and reduction review separation; actual venue and complete outage matrix pending. |
 | G27 | Research continuity | Partial | Actual deterministic fixture computations and durable logical receipts, restart/fence/replay checks; deployed worker and 24-hour outage qualification pending. |
-| G28 | Authority | Partial | Offline 48-tool authority matrix, actual database restrictions and three typed in-process fixture tools; deployed transport/authentication pending. |
+| G28 | Authority | Partial | Offline 48-tool authority matrix, actual database restrictions and three fixed loopback read-only tools; deployed transport/authentication pending. |
 | G29 | Resource containment | Partial | Synthetic admission and priority reserve/replay; actual fixed child resource-limit checks, parent arithmetic continuity; deployed resource and critical-worker latency qualification pending. |
 | G30 | Fault containment | Partial | Rollback and negative fixtures; full F25–40 and fault containment pending. |
 | G31 | Security boundaries | Partial | Private role authentication and security tests; full threat coverage pending. |
@@ -146,7 +146,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G37 | Strategy/model lineage | Partial | Immutable synthetic strategy/model lineage and typed historical governance/rollback evidence, revocation deny; production signed authenticated promotion pending. |
 | G38 | Upgrades/rollback | Partial | Verified forward migration and restart, synthetic staged compatibility/mixed-version records; actual rollback and deployment pending. |
 | G39 | Knowledge credibility | Partial | Typed synthetic dossiers with credible source/rights, contrary evidence, distinct review and actual submitted synthetic worksheets; real source credibility pending. |
-| G40 | Revision/retraction | Partial | Synthetic purpose-specific lineage quarantine, rights-pinned acquisition plan and local dataset/model revocation; independently governed production propagation pending. |
+| G40 | Revision/retraction | Partial | Synthetic lineage quarantine, purpose-specific rights and immutable private dataset ingestion/replay; production revocation propagation pending. |
 | G41 | Discovery fairness/security | Partial | Bounded pure data-only predeclared discovery templates, full typed trial-plan/causal roster checks; actual durable sandboxed execution pending. |
 | G42 | Competition/optimization | Partial | Matched synthetic competition with complete trial history and exact feasibility-first optimization; end-to-end independent actual data/evidence qualification pending. |
 | G43 | Outcome integrity | Partial | Synthetic segregated mature outcome journal with exact signed attribution and immutable evidence alias checks; actual reconciled outcome lineage pending. |
@@ -154,6 +154,6 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G45 | Counterfactual | Partial | Descriptive synthetic counterfactual with no actual effect, fill/cost intervals and explicit unsupported causality; real qualified outcome replay pending. |
 | G46 | Adversarial coverage | Partial | Adversarial regressions with independent receipts; full F01–80 pending. |
 | G47 | Learning UI | Partial | Synthetic curriculum and evidence roster projection with exact exercise progress and stale/failed states; actual 80-subject UI and E2E checks pending. |
-| G48 | Integrated release | Partial | Partial source-to-hypothetical-outcome synthetic evidence pipeline with incident-aware replay; actual integrated release and real market verification pending. |
+| G48 | Integrated release | Partial | Synthetic source-to-hypothetical-outcome pipeline plus unsigned exact-source 48-gate evidence matrix; authenticated full release and real markets pending. |
 
 The original [master roadmap](MASTER_ROADMAP.md) defines the complete criteria; [implementation status](IMPLEMENTATION_STATUS.md) contains measured sprint evidence. Real-market data access and live readiness are separate gates; paper development is not evidence of live qualification.
