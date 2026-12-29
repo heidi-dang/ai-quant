@@ -415,3 +415,201 @@ def review_breakers(state, review, history, risk, *, expected_history_digest, ex
         return updated,decision
     cleared=replace(updated,latched_reasons=(),reviewed_sequence=history.observations[-1].sequence,last_review_sha256=review.sha256)
     return cleared,BreakerDecision(BreakerStatus.READY,decision.metrics,(),True)
+
+
+class DisciplineStatus(Enum):
+    CLEAR = "clear-fixture"
+    COOLDOWN = "cooldown"
+    REVIEW_REQUIRED = "review-required"
+    UNQUALIFIED = "unqualified"
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplinePolicy(_DigestValue):
+    scope: Scope
+    consecutive_loss_limit: int
+    cooldown_seconds: int
+
+    def __post_init__(self):
+        _scope(self.scope)
+        _require(type(self.consecutive_loss_limit) is int
+                 and 1 <= self.consecutive_loss_limit <= 20,
+                 "Bounded consecutive loss threshold required")
+        _require(type(self.cooldown_seconds) is int
+                 and 1 <= self.cooldown_seconds <= 86400,
+                 "Bounded cooldown required")
+
+
+@dataclass(frozen=True, slots=True)
+class ClosedTradeEvidence(_DigestValue):
+    scope: Scope
+    sequence: int
+    trade_id: str
+    closed_at: datetime
+    observed_at: datetime
+    net_pnl_aud: Decimal
+    reconciled: bool
+    evidence_sha256: str
+
+    def __post_init__(self):
+        _scope(self.scope)
+        _seq(self.sequence)
+        _id(self.trade_id)
+        _utc_field(self, "closed_at")
+        _utc_field(self, "observed_at")
+        _require(self.closed_at <= self.observed_at, "Close cannot follow observation")
+        _amount(self.net_pnl_aud, signed=True)
+        _flags(self.reconciled)
+        _digest(self.evidence_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplineHistory(_DigestValue):
+    scope: Scope
+    trades: tuple[ClosedTradeEvidence, ...]
+    as_of: datetime
+    complete: bool
+    evidence_sha256: str
+
+    def __post_init__(self):
+        _scope(self.scope)
+        _require(type(self.trades) is tuple and len(self.trades) <= MAX_ROWS
+                 and all(type(row) is ClosedTradeEvidence for row in self.trades),
+                 "Bounded exact closed-trade history required")
+        _utc_field(self, "as_of")
+        _flags(self.complete)
+        _digest(self.evidence_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplineReview(_DigestValue):
+    scope: Scope
+    review_id: str
+    policy_sha256: str
+    history_sha256: str
+    reviewed_at: datetime
+    expires_at: datetime
+    approved: bool
+    evidence_sha256: str
+
+    def __post_init__(self):
+        _scope(self.scope)
+        _id(self.review_id)
+        _digest(self.policy_sha256)
+        _digest(self.history_sha256)
+        _utc_field(self, "reviewed_at")
+        _utc_field(self, "expires_at")
+        _require(timedelta(0) < self.expires_at - self.reviewed_at <= MAX_AGE,
+                 "Review requires a bounded expiry")
+        _flags(self.approved)
+        _digest(self.evidence_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class DisciplineResult(_DigestValue):
+    status: DisciplineStatus
+    consecutive_losses: int | None
+    cooldown_until: datetime | None
+    policy_sha256: str
+    history_sha256: str
+    evaluated_at: datetime
+    review_sha256: str | None
+
+    def __post_init__(self):
+        if type(self.status) is not DisciplineStatus:
+            raise TypeError("Typed discipline status required")
+        _digest(self.policy_sha256)
+        _digest(self.history_sha256)
+        if self.status is DisciplineStatus.UNQUALIFIED:
+            _require(self.consecutive_losses is None and self.cooldown_until is None,
+                     "Unqualified evidence cannot publish verified metrics")
+        else:
+            _require(type(self.consecutive_losses) is int
+                     and 0 <= self.consecutive_losses <= MAX_ROWS,
+                     "Exact consecutive loss count required")
+        if self.cooldown_until is not None:
+            _utc_field(self, "cooldown_until")
+        elif self.status in (DisciplineStatus.COOLDOWN, DisciplineStatus.REVIEW_REQUIRED):
+            raise ValueError("A latched result requires a cooldown deadline")
+        _utc_field(self, "evaluated_at")
+        reviewed_clear = self.status is DisciplineStatus.CLEAR and self.cooldown_until is not None
+        _require((self.review_sha256 is not None) == reviewed_clear,
+                 "Only a reviewed clear latch may carry accepted review evidence")
+        if reviewed_clear:
+            _digest(self.review_sha256)
+            _require(self.evaluated_at >= self.cooldown_until, "Review cannot clear active cooldown")
+        if self.status is DisciplineStatus.COOLDOWN:
+            _require(self.evaluated_at < self.cooldown_until, "Cooldown must still be active")
+        if self.status is DisciplineStatus.REVIEW_REQUIRED:
+            _require(self.evaluated_at >= self.cooldown_until, "Review follows cooldown expiry")
+
+    @property
+    def new_entry_review_available(self):
+        return self.status is DisciplineStatus.CLEAR
+
+    @property
+    def risk_reduction_review_available(self):
+        # The independent protective path must separately validate reductions.
+        return True
+
+    @property
+    def actionable(self):
+        return False
+
+
+def evaluate_loss_discipline(policy, history, *, expected_policy_digest,
+                             expected_history_digest, now, review=None):
+    """Recompute a synthetic loss-sequence latch; never authorize exposure.
+
+    The independently supplied pins attest to the fixture inputs only. A gain
+    does not clear an already triggered latch, and expiry alone is insufficient.
+    Evidence of a reviewed, current history must match the exact policy.
+    """
+    if type(policy) is not DisciplinePolicy or type(history) is not DisciplineHistory:
+        raise TypeError("Exact discipline policy and history required")
+    if review is not None and type(review) is not DisciplineReview:
+        raise TypeError("Typed independent review evidence required")
+    _digest(expected_policy_digest)
+    _digest(expected_history_digest)
+    now = utc_time(now)
+    policy_digest = policy.sha256
+    history_digest = history.sha256
+
+    def result(status, consecutive=None, cooldown=None, review_digest=None):
+        return DisciplineResult(status, consecutive, cooldown, policy_digest, history_digest,
+                                now, review_digest)
+
+    if (policy_digest != expected_policy_digest or history_digest != expected_history_digest
+            or history.scope != policy.scope or not history.complete
+            or not timedelta(0) <= now - history.as_of <= MAX_AGE):
+        return result(DisciplineStatus.UNQUALIFIED)
+    previous_close = previous_observation = None
+    seen_ids = set()
+    seen_evidence = set()
+    consecutive = 0
+    cooldown = None
+    for sequence, trade in enumerate(history.trades, start=1):
+        if (trade.sequence != sequence or trade.scope != history.scope or not trade.reconciled
+                or trade.trade_id in seen_ids or trade.evidence_sha256 in seen_evidence
+                or trade.observed_at > history.as_of
+                or (previous_close is not None and trade.closed_at <= previous_close)
+                or (previous_observation is not None and trade.observed_at <= previous_observation)):
+            return result(DisciplineStatus.UNQUALIFIED)
+        previous_close, previous_observation = trade.closed_at, trade.observed_at
+        seen_ids.add(trade.trade_id)
+        seen_evidence.add(trade.evidence_sha256)
+        consecutive = consecutive + 1 if trade.net_pnl_aud < ZERO else 0
+        if consecutive >= policy.consecutive_loss_limit:
+            try:
+                cooldown = trade.observed_at + timedelta(seconds=policy.cooldown_seconds)
+            except OverflowError:
+                return result(DisciplineStatus.UNQUALIFIED)
+    if cooldown is None:
+        return result(DisciplineStatus.CLEAR, consecutive)
+    if now < cooldown:
+        return result(DisciplineStatus.COOLDOWN, consecutive, cooldown)
+    if (review is not None and review.approved and review.scope == policy.scope
+            and review.policy_sha256 == policy_digest and review.history_sha256 == history_digest
+            and max(cooldown, history.as_of) <= review.reviewed_at <= now < review.expires_at):
+        return result(DisciplineStatus.CLEAR, consecutive, cooldown, review.sha256)
+    return result(DisciplineStatus.REVIEW_REQUIRED, consecutive, cooldown)
