@@ -14,7 +14,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | WP06 | Config/secrets | Partial | Private fixture credential generation and scope constraints; deployed secret store pending. |
 | WP07 | Domain schema | Partial | Exact AUD spot, UTC envelopes and candidate schemas; FX and additional instrument contracts pending. |
 | WP08 | CI harness | Partial | Deterministic CI and isolated actual database fixtures; complete catalogue and coverage pending. |
-| WP09 | CCXT unified adapters | Partial | Typed synthetic adapter capability and precision metadata with fail-closed unsupported product/operation fixtures; actual CCXT and venue qualification pending. |
+| WP09 | CCXT unified adapters | Partial | Typed synthetic capabilities and precision metadata, fail-closed unsupported operations and immutable current revision/request pins; actual CCXT and venue qualification pending. |
 | WP10 | Eligibility registry | Partial | Immutable synthetic country/entity/account/product eligibility, revision/expiry and revocation checks; real territorial/account eligibility pending. |
 | WP11 | Kraken public spot | Partial | Synthetic Kraken-shaped trades and rights admission; actual licensed feed and recovery pending. |
 | WP12 | OKX regional public | Pending | See master roadmap acceptance criteria. |
@@ -109,7 +109,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | --- | --- | --- | --- |
 | G01 | Supply reproducibility | Partial | Pinned candidate and fixture hashes; full product lock graph pending. |
 | G02 | Data rights | Partial | Synthetic rights guards; licensed actual source and retraction propagation pending. |
-| G03 | Adapter contracts | Partial | Typed synthetic adapter capability and precision/unsupported-product fixtures; actual venue/CCXT contracts unqualified. |
+| G03 | Adapter contracts | Partial | Typed synthetic capabilities and precision, unsupported-product and F32 stale metadata guards; actual venue/CCXT contracts unqualified. |
 | G04 | Market recovery | Partial | Synthetic snapshot/delta recovery, clock/sequence gaps, reconnect and malformed book tests; authenticated source and venue transport pending. |
 | G05 | Financial arithmetic | Partial | Exact synthetic cashflow, settlement, FIFO and portfolio accounting oracles; complete real FX/funding/precision pending. |
 | G06 | Model reproducibility | Partial | Synthetic indicator/regime and model evidence digest verification; actual model artifact reproducibility pending. |
@@ -126,7 +126,7 @@ The roadmap is immutable. This register tracks engineering evidence separately f
 | G17 | Recovery | Accepted | Paper scope 7040a22: 25 restored relation hashes, unknown retained, hypothetical FIFO projection exact and both paths fenced; quiescent RPO zero lost effects, RTO 1.726 s; [receipt](evidence/G17-PAPER-S10-20261228.json). |
 | G18 | Webapp | Partial | Read-only synthetic market, administration and learning view projections; actual webapp and E2E authorization/UX qualification pending. |
 | G19 | Security/dependencies | Partial | Reproducible source and dependency inventory with five checked artifacts; complete SBOM/license/security scan and signatures pending. |
-| G20 | Test adequacy | Partial | 1,280 verified methods; 98.61% Python lines and 96.95% expanded critical branches; twelve exact synthetic mutant checks, full invariant/mutation catalogue pending. |
+| G20 | Test adequacy | Partial | 1,167 passed in latest dual-driver instrumented run (120 separate opt-ins); 98.61% lines, 96.96% critical arcs; prior twelve curated mutation checks, full catalogue pending. |
 | G21 | Host benchmark | Partial | 600 actual local synthetic timing samples with independent correctness checks; full host ingress/risk/MCP and resource saturation pending. |
 | G22 | Soak | Pending | See master roadmap acceptance criteria. |
 | G23 | Eligibility/demo | Conditional | Separate authorized demo account and verified product/region rights required. |

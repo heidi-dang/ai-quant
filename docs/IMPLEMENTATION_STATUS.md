@@ -242,3 +242,31 @@ migrations, data rights, credentials or external routes changed.
 WP69 and G29 remain partial until sustained actual critical-worker load,
 deployed resource enforcement and full F35/F76/F77 qualification. Live
 trading and release qualification remain disabled.
+
+## Serial development: instrument revision evidence
+
+The synthetic spot adapter now binds each metadata observation to an
+immutable version, explicit evidence digest and bounded 60-second fixture
+freshness window. A research request must match the independently supplied
+current digest, original proposal digest, venue, symbol and time. The exact
+request digest includes price, quantity and evaluation time. A changed lot,
+fee or other metadata revision requires fresh research evidence even when
+the old quantity would fit the new lattice. In the F32 fixture, a quantity
+of 0.06 is rejected after the lot changes from 0.01 to 0.1; no silent
+rounding occurs. A fresh exact 0.1 research quantity passes lattice
+validation but never becomes actionable authorisation.
+
+The measured source/test commit `9210d61862e2d0ad771a1444bed1154234d77eda`
+passed 19 focused adapter methods, including five new revision tests.
+Targeted module coverage reached 472 of 473 lines and 208 of 210 branch
+arcs. The local full dual-driver run discovered 1,287 methods: 1,167
+passed, 120 separately exercised or opt-in skips, zero failures and
+errors. Overall line coverage was 18,702/18,965 (98.61%); critical arcs
+6,064/6,254 (96.96%). The numeric thresholds passed; the gate remains
+partial because these runs do not qualify all invariant and mutation cases.
+Compilation and diff checks passed. No database migration or external
+route changed.
+
+This adds synthetic evidence for F32 and I07/I31, not proof of authenticated
+venue metadata, live lifecycle behaviour, or approval dispatch fencing.
+Real-market connectivity and release qualification remain disabled.
