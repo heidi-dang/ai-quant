@@ -298,7 +298,8 @@ An exact current policy/history review, after cooldown expiry, is required.
 The reviewed result binds the review digest and evaluation time. The separate
 protective reduction review remains available, with no actionable authority.
 
-Measured source/test candidate  passed 22 focused breaker methods,
+Measured source/test candidate 01f73bc1e8247ed09c7d9ef3fe78e983ef964017
+passed 22 focused breaker methods,
 including seven new discipline methods. The full dual-driver run discovered
 1,296 methods: 1,176 passed, 120 separate opt-ins, zero failures or errors.
 Overall lines 18,847/19,110 (98.62%), critical branches 6,096/6,286 (96.98%);
